@@ -5,6 +5,52 @@ FILTERED_BINS_DIR = "data/filtered_bins"
 from aviary.modules.common import pixi_run, setup_log
 logs_dir = "logs"
 
+# Bin refiner that merges the binners' output (--refiner). Whichever one runs, its
+# bins are scored by checkm_das_tool and then go through refine_dastool, so the
+# per-refiner differences are confined to these paths.
+REFINER = config.get("refiner", "dastool")
+REFINER_PRE_REFINE_DIR = {
+    "dastool": "data/das_tool_bins_pre_refine",
+    "binette": "data/binette_bins_pre_refine",
+}[REFINER]
+REFINER_BINS_DIR = {
+    "dastool": f"{REFINER_PRE_REFINE_DIR}/das_tool_DASTool_bins/",
+    "binette": f"{REFINER_PRE_REFINE_DIR}/final_bins/",
+}[REFINER]
+REFINER_BIN_EXTENSION = "fa"
+# DAS Tool puts no upper limit on bin size, but Binette's own default is 10 Mb, which would
+# silently drop larger genomes. Match DAS Tool.
+BINETTE_MAX_BIN_LENGTH = 1_000_000_000
+# Binette already discards bins above the contamination limit when it selects them, so the
+# Rosella refinery has nothing to split. With 0 iterations refine_dastool still finalises the
+# output (bins/final_bins/*.fna, bins/quality_report.tsv) and applies the same contamination
+# limit to the CheckM2 rescoring, but runs no Rosella refinement.
+REFINER_RUNS_ROSELLA_REFINERY = REFINER != "binette"
+
+
+def refiner_binner_inputs(wildcards):
+    """Inputs shared by every bin refiner: the done marker of each binner that was not skipped."""
+    skip = config["skip_binners"]
+    return {
+        "large_contigs_done": "data/done/filter_contigs_by_size.done",
+        "fasta": "data/large_contigs.fasta",
+        "metabat2_done": [] if "metabat2" in skip else "data/metabat2_refined/done",
+        "concoct_done": [] if "concoct" in skip else "data/concoct_bins/done",
+        "maxbin_done": [] if "maxbin2" in skip else "data/maxbin2_bins/done",
+        "metabat_sspec": [] if "metabat_sspec" in skip else "data/metabat_bins_sspec/done",
+        "metabat_spec": [] if "metabat_spec" in skip else "data/metabat_bins_spec/done",
+        "metabat_ssens": [] if "metabat_ssens" in skip else "data/metabat_bins_ssens/done",
+        "metabat_sense": [] if "metabat_sens" in skip else "data/metabat_bins_sens/done",
+        "rosella_done": [] if "rosella" in skip else "data/rosella_refined/done",
+        "semibin_done": [] if "semibin" in skip else "data/semibin_refined/done",
+        "comebin_done": [] if "comebin" in skip else "data/comebin_bins/done",
+        "quickbin_done": [] if "quickbin" in skip else "data/quickbin_bins/done",
+        "vamb_done": [] if "vamb" in skip else "data/vamb_bins/done",
+        "taxvamb_done": [] if "taxvamb" in skip else "data/taxvamb_bins/done",
+        "metacat_done": [] if "metacat" in skip else "data/metacat_bins/done",
+        "scgbinner_done": [] if "scgbinner" in skip else "data/scgbinner_bins/done",
+    }
+
 localrules: vamb_skip, recover_mags, recover_mags_no_singlem
 
 ruleorder: prepare_binning_files_gather > prepare_binning_files
@@ -314,6 +360,70 @@ rule concoct:
         "mkdir -p data/concoct_bins && "
         "extract_fasta_bins.py {input.fasta} data/concoct_working/clustering_merged.csv --output_path data/concoct_bins/ >> {resources.log_path} 2>&1 ' "
         "&& touch {output[0]} {params.really_done} {params.touch}"
+
+
+rule scgbinner:
+    """
+    SCGBinner (opt-in with --extra-binners scgbinner; reads the binning BAMs; GPU environment with --request-gpu). Bins land under scgbinner_res/SCGBINNER_result/.
+    """
+    input:
+        large_contigs_done = "data/done/filter_contigs_by_size.done",
+        fasta = "data/large_contigs.fasta",
+        bams_indexed = ancient("data/binning_bams/done")
+    output:
+        done = "data/scgbinner_bins/done"
+    threads:
+        config["max_threads"]
+    params:
+        pixi_env = "scgbinner-gpu" if config["request_gpu"] else "scgbinner",
+        touch = "" if config["strict"] else "|| (mkdir -p data/scgbinner_bins && touch data/scgbinner_bins/done)",
+        really_done = "data/scgbinner_bins/really_done",
+    resources:
+        mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
+        runtime = lambda wildcards, attempt: 24*60*attempt,
+        gpus = 1 if config["request_gpu"] else 0,
+        gpu = 1 if config["request_gpu"] else 0,
+        log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/scgbinner", attempt),
+    benchmark:
+        "benchmarks/scgbinner.benchmark.txt"
+    shell:
+        "rm -rf data/scgbinner_bins/; mkdir -p data/scgbinner_bins; unset CUDA_VISIBLE_DEVICES; " + \
+        pixi_run + " -e {params.pixi_env} bash -e -o pipefail -c '"
+        "( "
+        # PYTHONNOUSERSITE: scgbinner produced an empty bin table. A ~/.local numpy 2.0 leaking into
+        # the environment is a candidate cause; force the env's packages. (If it still emits no
+        # bins, the cause is upstream in scgbinner itself, not the environment.)
+        "export PYTHONNOUSERSITE=1 && "
+        # SCGBinner's own console wrapper discards the exit status of its stages, so run its shell
+        # pipeline directly: with -e and pipefail a failed stage (including clustering) stops the rule.
+        "SCG_DIR=$(python -c \"import importlib.util as u, os, sys; print(os.path.dirname(u.find_spec(sys.argv[1]).origin))\" SCGBinner) || exit $?; "
+        "bash -e -o pipefail \"$SCG_DIR/run_scgbinner.sh\" -a {input.fasta} -o data/scgbinner_bins -b \"$(echo data/binning_bams/*.bam)\" -t {threads} || exit $?; "
+        "for f in data/scgbinner_bins/scgbinner_res/SCGBINNER_result/*.fa data/scgbinner_bins/scgbinner_res/SCGBINNER_result/*.fasta data/scgbinner_bins/scgbinner_res/SCGBINNER_result/*.fna; do if [ -e \"$f\" ]; then mv \"$f\" \"data/scgbinner_bins/$(basename \"${{f%.*}}\").fna\" || exit $?; fi; done; "
+        # Fail loudly if nothing was produced, instead of falling through to
+        # `touch done`. In benchmark v0.4.3-787 (scgbinner/ERR599108) scgbinner
+        # exited 0 having created no SCGBINNER_result/ directory, no bins, and
+        # a 0-byte log -- so `done` and `really_done` were written anyway. That
+        # stale marker then satisfied snakemake on every later attempt: the
+        # 2026-07-13 run never re-executed this rule (its log is still dated
+        # 2026-07-06) and simply proceeded to das_tool, which reported
+        # "Bin definition file data/scgbinner_bins.tsv is empty" and aborted
+        # the whole run. A success marker must never be written for an empty
+        # result, or the failure becomes both invisible and sticky.
+        "if ! ls data/scgbinner_bins/*.fna >/dev/null 2>&1; then "
+        # Double-quoted, NOT single-quoted: this whole block is already inside
+        # a single-quoted `bash -c '...'` argument one level up (the pixi run
+        # invocation below). A nested single-quoted string here doesn't
+        # nest -- its opening quote silently closes the OUTER one early,
+        # dumping the rest of this message as bare unquoted bash. The
+        # parenthesis in "(expected them under...)" was landing unquoted and
+        # produced exactly: /bin/bash: -c: line 1: syntax error near
+        # unexpected token `(' on every single attempt (verified in
+        # ~/qsub_logs/2026-07-23/snakejobscgbinner.6.sh-18 and -27).
+        "echo \"ERROR: scgbinner exited 0 but produced no .fna bins in data/scgbinner_bins/ "
+        "(expected them under scgbinner_res/SCGBINNER_result/). Refusing to write the done marker.\" >&2; "
+        "exit 1; fi; "
+        ") > {resources.log_path} 2>&1 "
+        "&& touch {output[0]} {params.really_done} {params.touch}'"
 
 
 rule vamb_jgi_filter:
@@ -1208,22 +1318,7 @@ rule das_tool:
     Runs dasTool on the output of all binning algorithms. If a binner failed to produce bins then their output is ignored
     """
     input:
-        large_contigs_done = "data/done/filter_contigs_by_size.done",
-        fasta = "data/large_contigs.fasta",
-        metabat2_done = [] if "metabat2" in config["skip_binners"] else "data/metabat2_refined/done",
-        concoct_done = [] if "concoct" in config["skip_binners"] else "data/concoct_bins/done",
-        maxbin_done = [] if "maxbin2" in config["skip_binners"] else "data/maxbin2_bins/done",
-        metabat_sspec = [] if "metabat_sspec" in config["skip_binners"] else "data/metabat_bins_sspec/done",
-        metabat_spec = [] if "metabat_spec" in config["skip_binners"] else "data/metabat_bins_spec/done",
-        metabat_ssens = [] if "metabat_ssens" in config["skip_binners"] else "data/metabat_bins_ssens/done",
-        metabat_sense = [] if "metabat_sens" in config["skip_binners"] else "data/metabat_bins_sens/done",
-        rosella_done = [] if "rosella" in config["skip_binners"] else "data/rosella_refined/done",
-        semibin_done = [] if "semibin" in config["skip_binners"] else "data/semibin_refined/done",
-        comebin_done = [] if "comebin" in config["skip_binners"] else "data/comebin_bins/done",
-        quickbin_done = [] if "quickbin" in config["skip_binners"] else "data/quickbin_bins/done",
-        vamb_done = [] if "vamb" in config["skip_binners"] else "data/vamb_bins/done",
-        taxvamb_done = [] if "taxvamb" in config["skip_binners"] else "data/taxvamb_bins/done",
-        metacat_done = [] if "metacat" in config["skip_binners"] else "data/metacat_bins/done",
+        unpack(refiner_binner_inputs)
     threads:
         min(config["max_threads"], 10)
     resources:
@@ -1243,16 +1338,58 @@ rule das_tool:
         --log {resources.log_path}
         """
 
-rule checkm_das_tool:
+rule binette:
+    """
+    Alternative to das_tool (--refiner binette): runs Binette on the output of all binning algorithms.
+    Binners that failed to produce bins are ignored. Bins are written to
+    data/binette_bins_pre_refine/final_bins/ and scored by checkm_das_tool like DAS Tool's.
+    """
     input:
-        done = "data/das_tool_bins_pre_refine/done"
-    output:
-        output_file = "data/das_tool_bins_pre_refine/quality_report.tsv"
+        unpack(refiner_binner_inputs)
     params:
         checkm2_db_path = config["checkm2_db_folder"],
-        bin_folder = "data/das_tool_bins_pre_refine/das_tool_DASTool_bins/",
-        extension = "fa",
-        output_folder = "data/das_tool_bins_pre_refine/checkm2_working/",
+        # Completeness gate = the final quality filter. Binette skips the final Rosella refinement, so
+        # nothing can lift a bin over that filter afterwards and a lower gate only scores candidates that
+        # are then dropped (on aale, 40% gave 11 fewer medium-quality bins than 50% and was slower).
+        # Contamination stays at or above the 15% refine_dastool tolerates.
+        min_completeness = int(config["filter_bins_min_completeness"]),
+        max_contamination = int(max(15, config["filter_bins_max_contamination"])),
+        min_bin_size = config["min_bin_size"],
+        max_bin_size = BINETTE_MAX_BIN_LENGTH,
+    threads:
+        min(config["max_threads"], 10)
+    resources:
+        mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
+        runtime = lambda wildcards, attempt: 12*60*attempt,
+        log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/binette", attempt),
+    output:
+        touch("data/binette_bins_pre_refine/done")
+    benchmark:
+        "benchmarks/binette.benchmark.txt"
+    shell:
+        f'{pixi_run} -e binette {BINNING_SCRIPTS_DIR}/'+\
+        """binette.py \
+        --skip-binners {config[skip_binners]} \
+        --fasta {input.fasta} \
+        --checkm2-db {params.checkm2_db_path} \
+        --threads {threads} \
+        --min-completeness {params.min_completeness} \
+        --max-contamination {params.max_contamination} \
+        --min-length {params.min_bin_size} \
+        --max-length {params.max_bin_size} \
+        --log {resources.log_path}
+        """
+
+rule checkm_das_tool:
+    input:
+        done = f"{REFINER_PRE_REFINE_DIR}/done"
+    output:
+        output_file = f"{REFINER_PRE_REFINE_DIR}/quality_report.tsv"
+    params:
+        checkm2_db_path = config["checkm2_db_folder"],
+        bin_folder = REFINER_BINS_DIR,
+        extension = REFINER_BIN_EXTENSION,
+        output_folder = f"{REFINER_PRE_REFINE_DIR}/checkm2_working/",
     threads:
         config["max_threads"]
     resources:
@@ -1274,7 +1411,7 @@ rule checkm_das_tool:
 
 rule refine_dastool:
     input:
-        checkm = 'data/das_tool_bins_pre_refine/quality_report.tsv',
+        checkm = f'{REFINER_PRE_REFINE_DIR}/quality_report.tsv',
         coverage = ancient("data/coverm.cov"),
         large_contigs_done = "data/done/filter_contigs_by_size.done",
         fasta = "data/large_contigs.fasta",
@@ -1291,16 +1428,16 @@ rule refine_dastool:
     benchmark:
         'benchmarks/refine_dastool.benchmark.txt'
     params:
-        bin_folder = "data/das_tool_bins_pre_refine/das_tool_DASTool_bins/",
-        extension = "fa",
+        bin_folder = REFINER_BINS_DIR,
+        extension = REFINER_BIN_EXTENSION,
         output_folder = "data/refined_bins/",
         min_bin_size = config["min_bin_size"],
-        max_iterations = config["refinery_max_iterations"],
+        max_iterations = config["refinery_max_iterations"] if REFINER_RUNS_ROSELLA_REFINERY else 0,
         max_retries = config["refinery_max_retries"],
         pplacer_threads = lambda wildcards, threads: min(threads, config["pplacer_threads"]),
         max_contamination = 15,
         final_refining = True,
-        bin_prefix = "dastool",
+        bin_prefix = REFINER,
         checkm2_db_path = config["checkm2_db_folder"],
         pixi_run = pixi_run,
         binning_scripts_dir = BINNING_SCRIPTS_DIR,

@@ -11,7 +11,7 @@ dependencies:
 - parallel=20260922
 - pigz=2.8
 - pip=26.2.2
-- pixi=0.83.0
+- pixi=0.85.0
 - polars=2.1.0
 - pyopenssl=26.4.0
 - python=3.13.18

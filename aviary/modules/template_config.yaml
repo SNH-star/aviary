@@ -21,6 +21,8 @@ min_contig_size:
     1500
 min_bin_size:
     200000
+refiner:
+    dastool
 semibin_mode:
     single
 max_threads:

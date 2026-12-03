@@ -20,7 +20,7 @@
 import aviary.config.config as Config
 from aviary.modules.processor import Processor
 from aviary.modules.common import pixi_run
-from .__init__ import __version__, MEDAKA_MODELS, LONG_READ_TYPES, LONG_READ_ASSEMBLERS, LONG_READ_MAPPERS, SHORT_READ_MAPPERS, COVERAGE_JOB_STRATEGIES, COVERAGE_JOB_CUTOFF
+from .__init__ import __version__, MEDAKA_MODELS, LONG_READ_TYPES, LONG_READ_ASSEMBLERS, LONG_READ_MAPPERS, SHORT_READ_MAPPERS, COVERAGE_JOB_STRATEGIES, COVERAGE_JOB_CUTOFF, REFINERS, REFINER_ALIASES
 __author__ = "Rhys Newell"
 __copyright__ = "Copyright 2022"
 __credits__ = ["Rhys Newell"]
@@ -653,7 +653,8 @@ def main():
     medaka_default = "r941_min_hac_g507"
     long_read_group.add_argument(
         '--long-read-assembler', '--long_read_assembler', '--longread-assembler',
-        help='Long-read assembler to use. Defaults to myloasm; set to flye to retain the previous behaviour.',
+        help='Long-read assembler to use. Defaults to myloasm; set to flye to retain the previous behaviour, '
+             'or to metamdbg.',
         dest='long_read_assembler',
         default='myloasm',
         choices=LONG_READ_ASSEMBLERS,
@@ -805,6 +806,19 @@ def main():
     )
 
     binning_options.add_argument(
+        '--refiner',
+        help='Bin refiner that combines the output of all binners into one set of bins, before the final '
+             'Rosella refinement pass. Only one refiner runs. \n'
+             'dastool (or das_tool): DAS Tool (default) \n'
+             'binette: Binette (scores bins with CheckM2). Skips the Rosella refinement, since Binette \n'
+             'already excludes bins above the contamination limit \n',
+        dest='refiner',
+        default='dastool',
+        type=lambda value: REFINER_ALIASES.get(value.lower(), value.lower()),
+        choices=REFINERS,
+    )
+
+    binning_options.add_argument(
         '--refinery-max-iterations', '--refinery_max_iterations',
         help='Maximum number of iterations for Rosella refinery. Set to 0 to skip refinery. Lower values will run faster but may result in lower quality MAGs.',
         dest='refinery_max_iterations',
@@ -821,15 +835,34 @@ def main():
     )
 
     binning_options.add_argument(
+        '--method',
+        help='Preset that chooses the binners by how much effort to spend. The refiner is chosen separately. \n'
+             'quick: quickbin, metabat2, metabat_sspec, vamb and metacat \n'
+             'normal: quick plus maxbin2 and semibin \n'
+             'exhaustive: normal plus rosella and scgbinner \n'
+             'With --request-gpu the same binners run, and those with a GPU version use it \n'
+             '(semibin, metacat, scgbinner); the rest stay on CPU. \n'
+             '--extra-binners and --skip-binners adjust the preset. \n',
+        dest='method',
+        default=None,
+        choices=['quick', 'normal', 'exhaustive'],
+    )
+
+    binning_options.add_argument(
         '--extra-binners', '--extra_binners', '--extra-binner', '--extra_binner',
         help='Optional list of extra binning algorithms to run. Can be any combination of: \n'
-             'maxbin, maxbin2, concoct, comebin, taxvamb, quickbin \n'
+             'maxbin, maxbin2, concoct, comebin, taxvamb, quickbin, scgbinner \n'
+             'Binners that run by default (rosella, semibin, metabat, metabat1, metabat2, vamb, metacat) can also be \n'
+             'named, to add them back to a --method preset \n'
              'These binners are skipped by default as they can have long runtimes \n'
              'N.B. specifying "maxbin" and "maxbin2" are equivalent \n'
-             'N.B. specifying "taxvamb" will also run metabuli for contig taxonomic assignment \n',
+             'N.B. specifying "taxvamb" will also run metabuli for contig taxonomic assignment \n'
+             'N.B. scgbinner needs the binning BAM files, so it is skipped with strobealign-aemb \n'
+             'N.B. scgbinner uses a GPU environment when --request-gpu is given \n',
         dest='extra_binners',
         nargs='*',
-        choices=["maxbin", "maxbin2", "concoct", "comebin", "taxvamb", "quickbin"]
+        choices=["maxbin", "maxbin2", "concoct", "comebin", "taxvamb", "quickbin", "scgbinner",
+                 "rosella", "semibin", "metabat", "metabat1", "metabat2", "vamb", "metacat"]
     )
 
     for stage in ("coverage", "seed", "cluster"):
@@ -844,13 +877,15 @@ def main():
     binning_options.add_argument(
         '--skip-binners', '--skip_binners', '--skip_binner', '--skip-binner',
         help='Optional list of binning algorithms to skip. Can be any combination of: \n'
-             'rosella, semibin, metabat1, metabat2, metabat, vamb, quickbin, metacat \n'
+             'rosella, semibin, metabat1, metabat2, metabat, vamb, quickbin, metacat, \n'
+             'maxbin2, concoct, comebin, taxvamb, scgbinner \n'
              'N.B. specifying "metabat" will skip both MetaBAT1 and MetaBAT2. \n'
              'N.B. "metacat" runs its GPU-accelerated clustering mode automatically \n'
              'when aviary is run with GPU support requested \n',
         dest='skip_binners',
         nargs='*',
-        choices=["rosella", "semibin", "metabat1", "metabat2", "metabat", "vamb", "quickbin", "metacat"]
+        choices=["rosella", "semibin", "metabat1", "metabat2", "metabat", "vamb", "quickbin", "metacat",
+                 "maxbin2", "concoct", "comebin", "taxvamb", "scgbinner"]
     )
 
     binning_options.add_argument(

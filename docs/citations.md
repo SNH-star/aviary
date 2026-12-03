@@ -38,12 +38,15 @@ modules are added to aviary.
 - **Strobealign**: Sahlin, K. Strobealign: flexible seed size enables ultra-fast and accurate read alignment. Genome Biology 23, 260 (2022). https://doi.org/10.1186/s13059-022-02831-7
 
 ## Binning
+- **COMEBin**: Wang, Z., You, R., Han, H., Liu, W., Sun, F. & Zhu, S. Effective binning of metagenomic contigs using contrastive multi-view representation learning. Nature Communications 15, 585 (2024). https://doi.org/10.1038/s41467-023-44290-z
+- **SCGBinner**: Han, H., Messer, L.F., Quince, C., Bending, G.D., Raguideau, S., Wang, Z. & Zhu, S. Advancing long-read metagenomic binning via single-copy-gene guided contrastive learning. bioRxiv (2026). https://doi.org/10.64898/2026.09.07.749871
 - **CONCOCT**: Alneberg, J. et al. Binning metagenomic contigs by coverage and composition. Nat Methods 11, 1144–1146 (2014). https://doi.org/10.1038/nmeth.3103
 - **VAMB**: Nissen, J.N. et al. Improved metagenome binning and assembly using deep variational autoencoders. Nature Biotechnology 1–6 (2021) doi:10.1038/s41587-020-00777-4. https://doi.org/10.1038/s41587-020-00777-4
 - **MetaBAT**: Kang, D.D., Froula, J., Egan, R. & Wang, Z. MetaBAT, an efficient tool for accurately reconstructing single genomes from complex microbial communities. PeerJ 3, e1165 (2015). https://doi.org/10.7717/peerj.1165
 - **MetaCAT**: Liu, CC., Dong, SS., Guo, J. et al. MetaCAT enables reconstruction of high-quality microbial genomes and their association with host traits from metagenomic data. Nature Microbiology (2026). https://doi.org/10.1038/s41564-026-02472-7
 - **MetaBAT2**: Kang, D.D. et al. MetaBAT 2: an adaptive binning algorithm for robust and efficient genome reconstruction from metagenome assemblies. PeerJ 7, (2019). https://doi.org/10.7717/peerj.7359
 - **DAS Tool**: Sieber, C.M.K. et al. Recovery of genomes from metagenomes via a dereplication, aggregation and scoring strategy. Nature Microbiology 3, 836–843 (2018). https://doi.org/10.1038/s41564-018-0171-1
+- **Binette**: Mainguy, J. & Hoede, C. Binette: a fast and accurate bin refinement tool to construct high quality Metagenome Assembled Genomes. Journal of Open Source Software 9(102), 6782 (2024). https://doi.org/10.21105/joss.06782
 - **QuickBin**: Bushnell, B. & Villada, J.C. Deployable high-fidelity metagenome binning at scale with QuickBin. bioRxiv (2026). https://doi.org/10.64898/2026.01.08.698506
 - **SemiBin2**: Pan, S., Zhao, X.M., & Coelho, L.P. (2023). SemiBin2: self-supervised contrastive learning leads to better MAGs for short-and long-read sequencing, Bioinformatics, Volume 39, Issue Supplement_1, June 2023, Pages i21–i29. https://doi.org/10.1093/bioinformatics/btad209
 - **MaxBin 2.0**: Wu, Y.-W., Simmons, B.A. & Singer, S.W. MaxBin 2.0: an automated binning algorithm to recover genomes from multiple metagenomic datasets. Bioinformatics 32, 605–607 (2016). https://doi.org/10.1093/bioinformatics/btv638

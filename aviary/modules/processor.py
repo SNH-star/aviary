@@ -24,6 +24,7 @@ from aviary.__init__ import (
     SHORT_READ_MODELS, LONG_READ_MODELS,
     DEFAULT_SHORT_READ_MAPPER, DEFAULT_LONG_READ_MAPPER,
     short_read_mapper_for_alignment,
+    BINNER_METHODS, ALL_BINNERS,
 )
 __author__ = "Rhys Newell"
 __copyright__ = "Copyright 2020"
@@ -47,7 +48,9 @@ from glob import glob
 from snakemake import utils
 from snakemake.common.configfile import load_configfile
 from ruamel.yaml import YAML  # used for yaml reading with comments
-from aviary import LONG_READ_TYPES, LONG_READ_TYPE_TO_SPADES, COVERAGE_JOB_STRATEGIES, COVERAGE_JOB_CUTOFF
+from aviary import (
+    LONG_READ_TYPES, LONG_READ_TYPE_TO_SPADES, COVERAGE_JOB_STRATEGIES, COVERAGE_JOB_CUTOFF,
+)
 from aviary.modules.common import workflow_identifier
 import re
 import threading
@@ -94,6 +97,19 @@ def get_snakefile(file="Snakefile"):
 # Add new subcommand names here to allow them to run without reads.
 SUBCOMMANDS_WITHOUT_READS = ['annotate', 'cluster', 'download_databases']
 
+# Binners that are skipped unless asked for with --extra-binners.
+OPT_IN_BINNERS = ("scgbinner",)
+
+# Names accepted by --extra-binners that stand for one or more skip-list entries.
+METABAT1_VARIANTS = ("metabat_sens", "metabat_ssens", "metabat_spec", "metabat_sspec")
+EXTRA_BINNER_GROUPS = {
+    "maxbin": ("maxbin2",),
+    "metabat": ("metabat2", *METABAT1_VARIANTS),
+    "metabat1": METABAT1_VARIANTS,
+    "rosella": ("rosella",), "semibin": ("semibin",), "vamb": ("vamb",), "metacat": ("metacat",),
+    "metabat2": ("metabat2",),
+}
+
 class Processor:
     def __init__(self, args):
         self.tmpdir = os.path.abspath(args.tmpdir) if args.tmpdir else None
@@ -103,6 +119,7 @@ class Processor:
         self.max_memory = args.max_memory
         self.workflows = args.workflow
         self.request_gpu = args.request_gpu
+        self.method_skip = self._resolve_method(getattr(args, "method", None))
         self.strict = args.strict
 
         try:
@@ -145,6 +162,7 @@ class Processor:
             self.semibin_mode = args.semibin_mode
             self.refinery_max_iterations = args.refinery_max_iterations
             self.refinery_max_retries = args.refinery_max_retries
+            self.refiner = args.refiner
             self.skip_abundances = args.skip_abundances
             self.skip_taxonomy = args.skip_taxonomy
             self.skip_singlem = args.skip_singlem
@@ -156,20 +174,19 @@ class Processor:
                 self.skip_singlem = True
             self.binning_only = args.binning_only
 
-            self.skip_binners = ["maxbin2", "concoct", "comebin", "taxvamb", "quickbin"]
+            if self.method_skip is not None:
+                # --method fixes the binners; --extra-binners and --skip-binners then adjust them.
+                self.skip_binners = list(self.method_skip)
+            else:
+                self.skip_binners = ["maxbin2", "concoct", "comebin", "taxvamb", "quickbin", *OPT_IN_BINNERS]
             if args.extra_binners:
                 for binner in args.extra_binners:
-                    binner = binner.lower()   
-                    if binner == "maxbin" or binner == "maxbin2":
-                        self.skip_binners.remove("maxbin2")
-                    elif binner == "concoct":
-                        self.skip_binners.remove("concoct")
-                    elif binner == "comebin":
-                        self.skip_binners.remove("comebin")
-                    elif binner == "taxvamb":
-                        self.skip_binners.remove("taxvamb")
-                    elif binner == "quickbin":
-                        self.skip_binners.remove("quickbin")
+                    binner = binner.lower()
+                    names = EXTRA_BINNER_GROUPS.get(binner, (binner,))
+                    if binner in ("maxbin2", "concoct", "comebin", "taxvamb", "quickbin", *OPT_IN_BINNERS,
+                                  *EXTRA_BINNER_GROUPS):
+                        # Naming a binner twice (or "maxbin maxbin2") must not fail.
+                        self.skip_binners = [b for b in self.skip_binners if b not in names]
                     else:
                         logging.warning(f"Unknown extra binner {binner} specified. Skipping...")
 
@@ -192,6 +209,7 @@ class Processor:
             self.semibin_mode = 'single'
             self.refinery_max_iterations = 5
             self.refinery_max_retries = 3
+            self.refiner = "dastool"
             self.skip_binners = ["none"]
             self.skip_abundances = False
             self.binning_only = False
@@ -441,6 +459,16 @@ class Processor:
             self.workflows.insert(0, 'download_databases')
 
 
+    @staticmethod
+    def _resolve_method(name):
+        """The binners to skip for --method ``name``; None without a method.
+
+        The binners do not depend on --request-gpu: each binner rule picks its own GPU or CPU environment."""
+        if not name:
+            return None
+        run = BINNER_METHODS[name]
+        return [b for b in ALL_BINNERS if b not in run]
+
     def _validate_mapper_selection(self):
         """Reject impossible --*-mapper / --*-mapper-model / --minibwa-params
         combinations before the run starts.
@@ -493,7 +521,7 @@ class Processor:
         # unaffected. Auto-skip the BAM-only binners with a warning rather
         # than fail mid-run.
         if self.short_read_mapper == "strobealign-aemb":
-            bam_only_binners = ("semibin", "concoct", "comebin", "quickbin", "metacat")
+            bam_only_binners = ("semibin", "concoct", "comebin", "quickbin", "metacat", "scgbinner")
             newly_skipped = [b for b in bam_only_binners if b not in self.skip_binners]
             if newly_skipped:
                 logging.warning(
@@ -679,6 +707,7 @@ class Processor:
         conf["coverage_samples_per_split"] = self.coverage_samples_per_job
         conf["refinery_max_iterations"] = self.refinery_max_iterations
         conf["refinery_max_retries"] = self.refinery_max_retries
+        conf["refiner"] = self.refiner
         conf["max_threads"] = int(self.threads)
         conf["pplacer_threads"] = int(self.pplacer_threads)
         conf["max_memory"] = int(self.max_memory)
@@ -901,6 +930,8 @@ class Processor:
                 print("logs/flye_assembly.log")
             elif self.long_read_assembler == 'myloasm':
                 print("logs/myloasm_assembly.log")
+            elif self.long_read_assembler == 'metamdbg':
+                print("logs/metamdbg_assembly.log")
             else:
                 raise Exception("Programming error: unexpected long_read_assembler value.")
 
@@ -1000,9 +1031,10 @@ class Processor:
                 logs = self.find_logs_for_rule(rule, workflow, self.output, workflow_identifier)
                 if logs:
                     for lp in logs:
-                        if rule == "das_tool":
+                        if rule in ("das_tool", "binette"):
                             with open(lp) as f:
-                                if "No bins were found, so DAS_tool cannot be run." in f.read():
+                                # DAS Tool: "...so DAS_tool cannot be run."; Binette: "...so Binette cannot be run."
+                                if "No bins were found, so " in f.read():
                                     logging.info("--- Aviary -----------------------------------------------------------")
                                     logging.warning("No bins were found by any binners.")
                                     sys.exit(0)

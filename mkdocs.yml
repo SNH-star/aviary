@@ -125,6 +125,7 @@ nav:
       - Read mappers: usage/mappers.md
       - assemble: usage/assemble.md
       - myloasm k-mer counting: usage/myloasm-kmc.md
+      - Bin refiners: usage/refiners.md
       - recover: usage/recover.md
       - annotate: usage/annotate.md
       - complete: usage/complete.md
@@ -132,6 +133,12 @@ nav:
       - isolate: usage/isolate.md
       - configure: usage/configure.md
       - build: usage/build.md
+  - Benchmarking:
+      - Overview: benchmarking/index.md
+      - Binning tools: benchmarking/binning_tools.md
+      - Refiners: benchmarking/refiners.md
+      - Methods: benchmarking/methods.md
+      - myloasm k-mer counting: benchmarking/myloasm_kmc.md
   - Configuration: guides/configuration.md
   - Input files: reference/inputs.md
   - Output files: guides/output.md

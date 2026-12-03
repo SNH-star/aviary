@@ -44,7 +44,7 @@ SemiBin2 is configured, and what happens after binning.
 ### Choosing which binning algorithms run
 
 `rosella`, `semibin`, `metabat1`/`metabat2`, `vamb` and `metacat` run by default; `maxbin2`, `concoct`,
-`comebin`, `taxvamb` and `quickbin` are skipped by default because of their runtime. Turn extras
+`comebin`, `taxvamb`, `quickbin` and `scgbinner` are skipped by default (mostly because of their runtime). Turn extras
 on, or drop defaults you don't want (e.g. `vamb` is memory-hungry on large assemblies):
 ```bash
 aviary recover --assembly scaffolds.fasta -1 reads_1.fq.gz -2 reads_2.fq.gz \
@@ -84,6 +84,12 @@ Raise the completeness bar and tighten contamination for a stricter final bin se
 ```bash
 aviary recover --assembly scaffolds.fasta -1 reads_1.fq.gz -2 reads_2.fq.gz \
   --min-completeness 70 --max-contamination 5
+```
+
+DAS Tool combines the binners' output by default. To use Binette instead:
+```bash
+aviary recover --assembly scaffolds.fasta -1 reads_1.fq.gz -2 reads_2.fq.gz \
+  --refiner binette
 ```
 
 Rosella's refinement step iterates by default; disable it for a faster, less-refined pass, or
@@ -172,7 +178,7 @@ aviary recover --assembly scaffolds.fasta -1 reads_1.fq.gz -2 reads_2.fq.gz --sk
 
 **`--long-read-assembler`** ASSEMBLER
 
-  Long-read assembler: `myloasm` or `flye`. [default: myloasm]
+  Long-read assembler: `myloasm`, `flye` or `metamdbg` (`ont`, `ont_hq`, `hifi` and `ccs` reads only). [default: myloasm]
 
 **`--myloasm-kmc`**
 
@@ -302,13 +308,17 @@ These five flags all decide which Flye contigs make it into the assembly before 
 
   Minimum bin size in base pairs for a MAG. [default: 200000]
 
+**`--method`** {quick,normal,exhaustive}
+
+  Choose the binners by how much effort to spend; the refiner is chosen separately with `--refiner`. `quick` runs quickbin, metabat2, metabat_sspec, vamb and metacat; `normal` adds maxbin2 and semibin; `exhaustive` adds rosella and scgbinner. With `--request-gpu` the same binners run: those with a GPU version (`semibin`, `metacat`, `scgbinner`) use it and the rest stay on CPU, so results may differ slightly but the method is the same. `quick` has no binner with a GPU version, so `--request-gpu` changes nothing there. `--extra-binners` and `--skip-binners` adjust the preset (skipping wins if a binner is in both). Without `--method` the default binners run as before. What each method recovers, and at what cost, is in [Benchmarking: methods](../benchmarking/methods.md).
+
 **`--extra-binners`** BINNER [BINNER ...]
 
-  Extra binning algorithms to run: `maxbin`/`maxbin2` (equivalent), `concoct`, `comebin`, `taxvamb`, `quickbin`. These are skipped by default due to long runtimes.
+  Extra binning algorithms to run: `maxbin`/`maxbin2` (equivalent), `concoct`, `comebin`, `taxvamb`, `quickbin`, `scgbinner`. These are skipped by default. `scgbinner` reads the binning BAM files, so it is skipped automatically with `--short-read-mapper strobealign-aemb`, and uses its GPU environment with `--request-gpu`.
 
 **`--skip-binners`** BINNER [BINNER ...]
 
-  Binning algorithms to skip: `rosella`, `semibin`, `metabat1`, `metabat2`, `metabat`, `vamb`, `quickbin`, `metacat`.
+  Binning algorithms to skip: `rosella`, `semibin`, `metabat1`, `metabat2`, `metabat`, `vamb`, `quickbin`, `metacat`, `maxbin2`, `concoct`, `comebin`, `taxvamb`, `scgbinner`.
 
 **`--metacat-coverage-params`**, **`--metacat-seed-params`**, **`--metacat-cluster-params`** STR
 
@@ -330,6 +340,21 @@ These five flags all decide which Flye contigs make it into the assembly before 
   ```
 
   Assemblies are concatenated (with unique `sample:contig` headers) into one SemiBin2 input, and reads from every sample are mapped back onto that concatenation, so co-abundance across samples improves binning. Output bins are written per-sample-prefixed into `data/semibin_bins/output_bins/`.
+
+**`--refiner`** {dastool,binette}
+
+  Bin refiner that merges the output of all enabled binners into one set of bins. Only one runs. `das_tool` is accepted as another spelling of `dastool`. See [Bin refiners](refiners.md) for how they compare, and [Benchmarking: refiners](../benchmarking/refiners.md) for the measurements. [default: dastool]
+
+  - `dastool`: DAS Tool.
+  - `binette`: [Binette](https://github.com/genotoul-bioinfo/Binette), which scores candidate bins with CheckM2. Opt-in. Its bins are rescored by the same CheckM2 step as DAS Tool's, and the output has the same layout (`bins/final_bins/*.fna`, `bins/quality_report.tsv`, `bins/bin_info.tsv`).
+
+  Binette settings, chosen to match DAS Tool and the final quality filter:
+  - `--min_length` equals `--min-bin-size`, as for the binners.
+  - `--max_length` is 1 Gb, effectively no upper limit as in DAS Tool (Binette's own default is 10 Mb).
+  - `--min_completeness` equals `--min-completeness` (default 50), the final quality filter. Binette skips the final Rosella refinement, so a lower gate would only score bins that are then dropped.
+  - `--max_contamination` is no lower than 15 (or `--max-contamination`, if higher).
+
+  The final Rosella refinement pass is skipped for Binette (it runs with 0 iterations, so `--refinery-max-iterations` has no effect on it), because Binette already excludes bins above the contamination limit. The step still writes the final bins and quality report, and drops any bin that CheckM2 rescores above 15% contamination. The per-binner Rosella refinements still run.
 
 **`--refinery-max-iterations`** INT
 

@@ -203,7 +203,7 @@ aviary assemble \
 
 | Flag                       | Description                                                        | Default    |
 |----------------------------|--------------------------------------------------------------------|------------|
-| `--long-read-assembler`    | `myloasm` \| `flye`                                                | `myloasm`  |
+| `--long-read-assembler`    | `myloasm` \| `flye` \| `metamdbg`                                  | `myloasm`  |
 | `--myloasm-kmc`            | Count myloasm k-mers on disk (lower RAM); myloasm only             | off        |
 | `--myloasm-kmc-ram GB`     | Memory budget for `--myloasm-kmc`                                  | 12         |
 | `--use-megahit`            | Use MEGAHIT instead of metaSPAdes for short reads                  | off        |
@@ -268,7 +268,7 @@ QC runs automatically. Use these flags to tune or skip it.
 | VAMB       | short       | No   | Variational autoencoder coverage binner            |
 | MetaCAT    | short+long  | Yes  | BAM-based; GPU clustering used with `--request-gpu`  |
 
-### DAS_Tool is always run to produce a final consensus bin set from all binner outputs.
+### One bin refiner always runs to produce a final consensus bin set from all binner outputs: DAS_Tool by default, or Binette with `--refiner binette`.
 
 ```bash
 # Short reads only
@@ -290,7 +290,7 @@ aviary recover \
   -o output_dir/ \
   --n-cores 16
 
-# GPU-accelerated binners (taxvamb, comebin, semibin, metacat use CUDA)
+# GPU-accelerated binners (taxvamb, comebin, semibin, metacat, scgbinner use CUDA)
 aviary recover \
   --assembly assembly.fasta \
   -1 sample_R1.fastq.gz \
@@ -350,11 +350,13 @@ aviary recover \
 | `--long-read-mapper`              | Long-read aligner for coverage and abundance                        | `rammap`   |
 | `--long-read-mapper-model`        | Explicit preset for `--long-read-mapper` (minimap2/rammap only)     | —          |
 | `--minibwa-params`                | Raw passthrough params for minibwa                                  | —          |
-| `--request-gpu`                   | Enable GPU-accelerated binners (taxvamb, comebin, semibin, metacat) | off        |
+| `--request-gpu`                   | Enable GPU-accelerated binners (taxvamb, comebin, semibin, metacat, scgbinner). Works with `--method`: same binners, GPU versions where they exist | off        |
 | `--binning-only`                  | Stop after binning; skip quality check and annotation               | off        |
 | `--strict`                        | Fail immediately if any binner errors                               | off        |
-| `--extra-binners LIST`            | Add extra binners: `maxbin` \| `maxbin2` \| `concoct` \| `comebin` \| `taxvamb` \| `quickbin` | — |
-| `--skip-binners LIST`             | Skip default binners: `rosella` \| `semibin` \| `metabat1` \| `metabat2` \| `metabat` \| `vamb` \| `quickbin` \| `metacat` | — |
+| `--method NAME`                   | Binner preset: `quick` (quickbin, metabat2, metabat_sspec, vamb, metacat) \| `normal` (adds maxbin2, semibin) \| `exhaustive` (adds rosella, scgbinner). With `--request-gpu` the same binners run, using GPU versions where they exist. Without it the default binners run | —          |
+| `--refiner NAME`                  | Bin refiner: `dastool` \| `binette`                                 | `dastool`  |
+| `--extra-binners LIST`            | Add extra binners: `maxbin` \| `maxbin2` \| `concoct` \| `comebin` \| `taxvamb` \| `quickbin` \| `scgbinner` | — |
+| `--skip-binners LIST`             | Skip binners: `rosella` \| `semibin` \| `metabat1` \| `metabat2` \| `metabat` \| `vamb` \| `quickbin` \| `metacat` \| `maxbin2` \| `concoct` \| `comebin` \| `taxvamb` \| `scgbinner` | — |
 | `--metacat-coverage-params STR`   | Quoted MetaCAT coverage options (see `docs/usage/recover.md`)       | —          |
 | `--metacat-seed-params STR`       | Quoted MetaCAT seed options                                         | —          |
 | `--metacat-cluster-params STR`    | Quoted MetaCAT cluster options                                      | —          |

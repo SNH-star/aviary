@@ -30,7 +30,7 @@ concurrency:
 env:
   # Same pixi as the one that writes aviary/pixi.lock, so lockfile format or
   # solver differences between pixi versions do not show up as "updates".
-  PIXI_VERSION: v0.71.1
+  PIXI_VERSION: v0.85.0
   MANIFEST: aviary/pixi.toml
   MAX_POST_CHARS: "60000"
 

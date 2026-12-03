@@ -585,6 +585,78 @@ class Tests(unittest.TestCase):
 
         self.assertFalse(os.path.isfile(f"{output_dir}/aviary_out/data/final_contigs.fasta"))
 
+    def test_long_read_assembly_metamdbg(self):
+        # metaMDBG takes the same read types as myloasm (ccs -> --in-hifi,
+        # anything else -> --in-ont), so the same reads must assemble.
+        output_dir = os.path.join("example", "test_long_read_assembly_metamdbg")
+        setup_output_dir(output_dir)
+        cmd = (
+            f"aviary assemble "
+            f"-o {output_dir}/aviary_out "
+            f"-l {data}/pbsim.fq.gz "
+            f"--longread-type ccs "
+            f"--long-read-assembler metamdbg "
+            f"--min-read-size 10 --min-mean-q 1 "
+            f"-n 32 -t 32 "
+        )
+        subprocess.run(cmd, shell=True, check=True)
+
+        self.assertTrue(os.path.isfile(f"{output_dir}/aviary_out/data/final_contigs.fasta"))
+        self.assertTrue(os.path.getsize(f"{output_dir}/aviary_out/data/final_contigs.fasta") > 0)
+        # The log is where a rejected read-type flag would show up.
+        self.assertTrue(os.path.getsize(f"{output_dir}/aviary_out/logs/metamdbg_assembly.log") > 0)
+        for name in ("assembly.fasta", "assembly_info.txt", "assembly_graph.gfa"):
+            self.assertTrue(os.path.isfile(f"{output_dir}/aviary_out/data/metamdbg/{name}"), name)
+
+    def test_recovery_method_quick(self):
+        output_dir = os.path.join("example", "test_recovery_method_quick")
+        setup_output_dir(output_dir)
+        cmd = (
+            f"aviary recover "
+            f"--assembly {data}/assembly.fasta "
+            f"-o {output_dir}/aviary_out "
+            f"-1 {data}/wgsim.1.fq.gz "
+            f"-2 {data}/wgsim.2.fq.gz "
+            f"--method quick "
+            f"--binning-only "
+            f"--skip-qc "
+            f"--refinery-max-iterations 0 "
+            f"-n 32 -t 32 "
+            f"--strict "
+        )
+        subprocess.run(cmd, shell=True, check=True)
+
+        self.assertTrue(os.path.isfile(f"{output_dir}/aviary_out/bins/bin_info.tsv"))
+        # Binners outside the quick method must not have run.
+        for binner in ("semibin", "maxbin2", "rosella", "scgbinner"):
+            self.assertFalse(
+                os.path.exists(f"{output_dir}/aviary_out/data/{binner}_bins/done"),
+                f"{binner} ran although it is not part of --method quick")
+
+    def test_recovery_refiner_binette(self):
+        # Needs a CheckM2 database (CHECKM2DB), as Binette scores bins with it.
+        output_dir = os.path.join("example", "test_recovery_refiner_binette")
+        setup_output_dir(output_dir)
+        cmd = (
+            f"aviary recover "
+            f"--assembly {data}/assembly.fasta "
+            f"-o {output_dir}/aviary_out "
+            f"-1 {data}/wgsim.1.fq.gz "
+            f"-2 {data}/wgsim.2.fq.gz "
+            f"--method quick "
+            f"--refiner binette "
+            f"--skip-qc "
+            f"-n 32 -t 32 "
+            f"--strict "
+        )
+        subprocess.run(cmd, shell=True, check=True)
+
+        self.assertTrue(os.path.isfile(f"{output_dir}/aviary_out/data/binette_bins_pre_refine/done"))
+        self.assertTrue(glob.glob(f"{output_dir}/aviary_out/data/binette_bins_pre_refine/final_bins/*.fa"))
+        # DAS Tool must not run when Binette is the refiner.
+        self.assertFalse(os.path.exists(f"{output_dir}/aviary_out/data/das_tool_bins_pre_refine/done"))
+        self.assertTrue(os.path.isfile(f"{output_dir}/aviary_out/bins/bin_info.tsv"))
+
     def test_short_read_recovery_semibin(self):
         suffix = "_gpu" if os.environ.get("TEST_REQUEST_GPU") == "1" else ""
         output_dir = os.path.join("example", f"test_short_read_recovery_semibin{suffix}")

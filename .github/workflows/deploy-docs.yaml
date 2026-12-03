@@ -49,6 +49,10 @@ jobs:
         run: test -s site/pdf/aviary-manual.pdf
       - name: Deploy to gh-pages
         run: |
+          # GitHub Pages runs Jekyll on a gh-pages branch unless this file exists, and Jekyll
+          # skips every folder starting with "_", which hides docs/_include (the header logo
+          # and favicon). MkDocs drops dotfiles from the build, so it must be added here.
+          touch site/.nojekyll
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
           git add -f site/

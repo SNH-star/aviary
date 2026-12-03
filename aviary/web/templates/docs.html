@@ -1103,10 +1103,10 @@ aviary recover --assembly assembly.fasta -1 sample_R1.fastq.gz -2 sample_R2.fast
             <tr><td><code>--assembly PATH</code></td><td>Input assembled contigs (.fasta) — required</td><td>—</td></tr>
             <tr><td><code>-1 / -2</code></td><td>Short reads for coverage calculation</td><td>—</td></tr>
             <tr><td><code>-l / --longreads</code></td><td>Long reads for coverage calculation</td><td>—</td></tr>
-            <tr><td><code>--request-gpu</code></td><td>Enable GPU-accelerated binners (taxvamb, comebin, semibin, metacat)</td><td>off</td></tr>
+            <tr><td><code>--request-gpu</code></td><td>Enable GPU-accelerated binners (taxvamb, comebin, semibin, metacat, scgbinner)</td><td>off</td></tr>
             <tr><td><code>--binning-only</code></td><td>Stop after binning; skip quality check and annotation</td><td>off</td></tr>
             <tr><td><code>--strict</code></td><td>Fail immediately if any binner errors</td><td>off</td></tr>
-            <tr><td><code>--extra-binners LIST</code></td><td>Add extra binners: <code>maxbin</code> | <code>concoct</code> | <code>comebin</code> | <code>taxvamb</code></td><td>—</td></tr>
+            <tr><td><code>--extra-binners LIST</code></td><td>Add extra binners: <code>maxbin</code> | <code>concoct</code> | <code>comebin</code> | <code>taxvamb</code> | <code>quickbin</code> | <code>scgbinner</code></td><td>—</td></tr>
             <tr><td><code>--skip-binners LIST</code></td><td>Skip specific binners from the default set</td><td>—</td></tr>
             <tr><td><code>--min-contig-size INT</code></td><td>Minimum contig size for binning (bp)</td><td>1500</td></tr>
             <tr><td><code>--min-bin-size INT</code></td><td>Minimum MAG size (bp)</td><td>200000</td></tr>

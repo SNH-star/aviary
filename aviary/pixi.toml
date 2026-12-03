@@ -4,8 +4,9 @@ channels = ["conda-forge", "bioconda"]
 name = "aviary"
 platforms = [
   "linux-64",
-  { name = "linux-64-cuda121", platform = "linux-64", cuda = "12.1" },
-  { name = "linux-64-cuda118", platform = "linux-64", cuda = "11.8" },
+  { name = "linux-64-cuda121", subdir = "linux-64", cuda = "12.1" },
+  { name = "linux-64-cuda118", subdir = "linux-64", cuda = "11.8" },
+  { name = "linux-64-cuda117", subdir = "linux-64", cuda = "11.7" },
 ]
 
 [feature.cpu]
@@ -24,7 +25,7 @@ pigz = ">=2.6"
 parallel = "*"
 extern = "*"
 pyopenssl = ">22.1.0"
-pixi = ">=0.71" # Must understand rich platforms (cuda on platforms entries)
+pixi = ">=0.85" # Must understand `subdir` on rich platform entries
 pip = "*"
 setuptools = "*"
 bird_tool_utils_python = "*"
@@ -146,6 +147,7 @@ bbmap = ["bbmap", "cpu"]
 # Assembly
 flye = ["flye", "cpu"]
 myloasm = ["myloasm", "cpu"]
+metamdbg = ["metamdbg", "cpu"]
 polishing = ["polishing", "cpu"]
 pilon = ["pilon", "cpu"]
 dnaapler = ["dnaapler", "cpu"]
@@ -160,6 +162,7 @@ metabat2 = ["metabat2", "cpu"]
 checkm2 = ["checkm2", "cpu"]
 coverm = ["coverm", "cpu"]
 das-tool = ["das-tool", "cpu"]
+binette = ["binette", "cpu"]
 rosella = ["rosella", "cpu"]
 maxbin2 = ["maxbin2", "cpu"]
 concoct = ["concoct", "cpu"]
@@ -172,6 +175,8 @@ comebin = ["comebin", "cpu"]
 comebin-gpu = ["comebin", "comebin-gpu"]
 metacat = ["metacat", "cpu"]
 metacat-gpu = ["metacat", "metacat-gpu"]
+scgbinner = ["scgbinner", "cpu"]
+scgbinner-gpu = ["scgbinner", "scgbinner-gpu"]
 # Annotation
 eggnog = ["eggnog", "cpu"]
 gtdbtk = ["gtdbtk", "cpu"]
@@ -219,9 +224,13 @@ flye = ">=2.9"
 biopython = "*"
 
 [feature.myloasm.dependencies]
-myloasm = ">=0.7.0"  # --kmc needs 0.7
+myloasm = ">=0.7.1"  # --kmc needs 0.7
 myloasm-kmc = "*"  # myloasm-kmc-v1, used only with --myloasm-kmc (GPL-3, so a separate package)
 biopython = "*"
+
+[feature.metamdbg.dependencies]
+metamdbg = ">=1.4"
+python = ">=3.9"  # run_metamdbg.py is stdlib-only but still needs an interpreter in this env
 
 [feature.polishing.dependencies]
 flye = ">=2.9"
@@ -322,6 +331,12 @@ extern = ">=0.4.1"
 diamond = ">=2.1.21"
 
 
+[feature.binette.dependencies]
+binette = ">=1.4.1"
+
+[feature.binette.activation]
+env = { PYTHONNOUSERSITE = "1" }
+
 [feature.rosella.dependencies]
 rosella = ">=0.5.5"
 # flight-genome = ">=1.6.3" # a transitive dependency of rosella only?
@@ -387,6 +402,34 @@ pytorch-gpu = "*"
 python = "3.14.*"
 samtools = ">=1.16"
 metacat = ">=1.0.6"
+
+# --- Opt-in binners (--extra-binners) ---
+
+# SCGBinner comes from bioconda. Its package pins numpy 1.19 and pandas 1.4 and brings scikit-learn, scipy,
+# biopython, joblib, hnswlib, leidenalg, tqdm, pyyaml, atomicwrites, bedtools, hmmer and fraggenescan.
+# What it imports without declaring: PyTorch, the igraph Python module (the package only depends on the
+# C library) and ruamel.yaml. PyTorch 2.0.0 is the version it was benchmarked with; conda-forge's build
+# needs numpy >= 1.22 and cannot coexist with the package's numpy pin, so it comes from the pytorch channel.
+# mkl is pinned because later versions break PyTorch 2.0.0 imports.
+[feature.scgbinner]
+channels = ["pytorch"]
+channel-priority = "disabled"
+
+[feature.scgbinner.dependencies]
+python = "3.9.*"
+scgbinner = ">=1.0.5"
+pytorch = { version = "==2.0.0", channel = "pytorch" }
+mkl = "==2024.0.0"
+python-igraph = "*"
+"ruamel.yaml" = "*"
+
+[feature.scgbinner-gpu]
+platforms = ["linux-64-cuda118"]
+channels = ["pytorch", "nvidia"]
+channel-priority = "disabled"
+
+[feature.scgbinner-gpu.dependencies]
+pytorch-cuda = { version = "11.8.*", channel = "pytorch" }
 
 [feature.metacat-gpu]
 platforms = ["linux-64-cuda121"]

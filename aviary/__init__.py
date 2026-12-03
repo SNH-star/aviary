@@ -18,7 +18,24 @@ except ImportError:  # pragma: no cover - only hit in an unbuilt checkout
 
 # CONSTANTS
 LONG_READ_TYPES = ["ont", "ont_hq", "rs", "sq", "ccs", "hifi"]
-LONG_READ_ASSEMBLERS = ["myloasm", "flye"]
+LONG_READ_ASSEMBLERS = ["myloasm", "flye", "metamdbg"]
+REFINERS = ["dastool", "binette"]
+# Other accepted spellings of a refiner name (compared case-insensitively).
+REFINER_ALIASES = {"das_tool": "dastool", "das-tool": "dastool"}
+# Binners chosen by --method, by effort; the refiner is chosen separately (--refiner). The binners are the same
+# with --request-gpu: those with a GPU version use it, the rest stay on CPU.
+_METABAT = {"metabat2", "metabat_sens", "metabat_ssens", "metabat_spec", "metabat_sspec"}
+_QUICK = {"quickbin", "metabat2", "metabat_sspec", "vamb", "metacat"}
+_NORMAL = _QUICK | {"maxbin2", "semibin"}
+_EXHAUSTIVE = _NORMAL | {"rosella", "scgbinner"}
+BINNER_METHODS = {
+    "quick": _QUICK,
+    "normal": _NORMAL,
+    "exhaustive": _EXHAUSTIVE,
+}
+# Every binner that can be skipped.
+ALL_BINNERS = (*sorted(_METABAT), "rosella", "semibin", "vamb", "taxvamb", "metacat", "maxbin2", "concoct",
+               "comebin", "quickbin", "scgbinner")
 # Aligner family used for long reads. rammap is a minimap2-compatible Rust
 # implementation and accepts the same -x presets, so switching families does
 # not change which preset is chosen for a given --long-read-type. minibwa has
