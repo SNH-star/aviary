@@ -71,12 +71,8 @@ Most of DAS Tool's extra bins are below 50% complete.
 
 ### Completeness cut-off
 
-Aviary uses 50%. Tested on `aale` with identical input bins:
-
-| `--min_completeness` | Bins | High quality | Medium quality or better |
-| --- | ---: | ---: | ---: |
-| 40 | 311 | 77 | 249 |
-| 50 | 276 | 77 | 260 |
+`--min-completeness` (default 50%) sets the quality filter for both refiners.
+Binette also applies it while refining.
 
 ## Benchmark 2: three binner sets on one sample
 
