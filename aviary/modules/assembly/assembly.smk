@@ -129,7 +129,7 @@ if LONG_READ_ASSEMBLER == "flye":
             config["max_threads"]
         resources:
             mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-            runtime = lambda wildcards, attempt: 24*60 + 24*60*attempt,
+            runtime = lambda wildcards, attempt: 35*60 + 24*60*(attempt-1),
         log:
             "logs/flye_assembly.log"
         benchmark:
@@ -160,7 +160,7 @@ elif LONG_READ_ASSEMBLER == "metamdbg":
             config["max_threads"]
         resources:
             mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-            runtime = lambda wildcards, attempt: 24*60 + 24*60*attempt,
+            runtime = lambda wildcards, attempt: 35*60 + 24*60*(attempt-1),
         log:
             "logs/metamdbg_assembly.log"
         benchmark:
@@ -233,7 +233,7 @@ else:
             config["max_threads"]
         resources:
             mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-            runtime = lambda wildcards, attempt: 24*60 + 24*60*attempt,
+            runtime = lambda wildcards, attempt: 35*60 + 24*60*(attempt-1),
         log:
             "logs/myloasm_assembly.log"
         benchmark:
@@ -591,7 +591,7 @@ rule spades_assembly:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 256*1024*attempt),
-        runtime = lambda wildcards, attempt: 72*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 35*60 + 24*60*(attempt-1),
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/spades_assembly", attempt),
     params:
         max_memory = config["max_memory"],
@@ -645,7 +645,7 @@ rule assemble_short_reads:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-        runtime = lambda wildcards, attempt: 72*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 35*60 + 24*60*(attempt-1),
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/assemble_short_reads", attempt),
     benchmark:
         "benchmarks/short_read_assembly_short.benchmark.txt"
@@ -817,7 +817,7 @@ rule assemble_pools:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-        runtime = lambda wildcards, attempt: 72*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 35*60 + 24*60*(attempt-1),
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/assemble_pools", attempt),
     output:
         fasta = "data/unicycler_combined.fa"

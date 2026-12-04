@@ -128,7 +128,7 @@ rule prepare_binning_files:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/coverm_prepare", attempt),
     benchmark:
         "benchmarks/prepare_binning_files.benchmark.txt"
@@ -205,7 +205,7 @@ rule prepare_binning_files_split:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/coverm_prepare_{wildcards.split}", attempt),
     benchmark:
         "benchmarks/prepare_binning_files_split_{split}.benchmark.txt"
@@ -256,7 +256,7 @@ rule prepare_binning_files_gather:
     threads: 1
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 16*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60*attempt,
+        runtime = lambda wildcards, attempt: 6*60*attempt,
     benchmark:
         "benchmarks/prepare_binning_files_gather.benchmark.txt"
     run:
@@ -297,7 +297,7 @@ rule get_bam_indices:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60*attempt,
+        runtime = lambda wildcards, attempt: 6*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/get_bam_indices", attempt),
     shell:
         f"bash -c 'ls data/binning_bams/*.bam | {pixi_run}" + " -e coverm parallel -j 1 samtools index -@ {threads} {{}} {{}}.bai' &> {resources.log_path}"
@@ -316,7 +316,7 @@ rule maxbin2:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
-        runtime = lambda wildcards, attempt: 72*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/maxbin2", attempt),
     output:
         "data/maxbin2_bins/done"
@@ -343,7 +343,7 @@ rule concoct:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
-        runtime = lambda wildcards, attempt: 72*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/concoct", attempt),
     output:
         "data/concoct_bins/done"
@@ -440,7 +440,7 @@ rule vamb_jgi_filter:
     threads: 1
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 16*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60*attempt,
+        runtime = lambda wildcards, attempt: 2*60*attempt,
     params:
         min_contig_size = config['min_contig_size']
     run:
@@ -531,7 +531,7 @@ rule semibin_multi_bams:
         config["max_threads"]
     resources:
         mem_mb   = lambda wildcards, attempt: min(int(config["max_memory"]) * 1024, 512 * 1024 * attempt),
-        runtime  = lambda wildcards, attempt: 24 * 60 + 24 * 60 * attempt,
+        runtime  = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/semibin_multi_bams", attempt),
     shell:
         pixi_run + " -e coverm " + BINNING_SCRIPTS_DIR + "/get_coverage.py "
@@ -573,7 +573,7 @@ rule vamb:
         min(config["max_threads"], 24)
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 32*1024*attempt),
-        runtime = lambda wildcards, attempt: 48*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/vamb", attempt),
     output:
         "data/vamb_bins/done"
@@ -609,7 +609,7 @@ rule taxvamb_abundance_tsv:
     threads: 1
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 16*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60*attempt,
+        runtime = lambda wildcards, attempt: 2*60*attempt,
     run:
         # Short-only
         # contigName	contigLen	totalAvgDepth	assembly.fasta/wgsim.1.fq.gz.bam	assembly.fasta/wgsim.1.fq.gz.bam-var
@@ -634,7 +634,7 @@ rule metabuli_taxonomy:
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
         mem_gib = lambda wildcards, attempt: min(int(config["max_memory"]), 128*attempt) * 0.931,
-        runtime = lambda wildcards, attempt: 48*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/metabuli", attempt),
     params:
         metabuli_db = config['metabuli_folder'],
@@ -657,7 +657,7 @@ rule convert_metabuli:
     threads: 1
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 16*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60*attempt,
+        runtime = lambda wildcards, attempt: 2*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/metabuli_convert", attempt),
     params:
         report = "data/metabuli_taxonomy/tax_report.tsv",
@@ -681,7 +681,7 @@ rule taxvamb:
         min(config["max_threads"], 24)
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 32*1024*attempt),
-        runtime = lambda wildcards, attempt: 48*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         # Both keys are deliberate: Snakemake's SLURM executor plugin reads
         # "gpu", snakemake_mqsub on aqua (PBS) reads "gpus". Dropping either
         # silently schedules GPU rules onto a CPU node, where the CUDA pixi
@@ -1040,7 +1040,7 @@ rule quickbin:
         touch = "" if config["strict"] else "|| (mkdir -p data/quickbin_bins && touch data/quickbin_bins/done)",
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/quickbin", attempt),
     benchmark:
         "benchmarks/quickbin.benchmark.txt"
@@ -1178,7 +1178,7 @@ rule refine_rosella:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
-        runtime = lambda wildcards, attempt: 48*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/refine_rosella", attempt),
     shell:
         f'{pixi_run} -e rosella {BINNING_SCRIPTS_DIR}/'+\
@@ -1217,7 +1217,7 @@ rule refine_metabat2:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
-        runtime = lambda wildcards, attempt: 48*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/refine_metabat2", attempt),
     benchmark:
         'benchmarks/refine_metabat2.benchmark.txt'
@@ -1270,7 +1270,7 @@ rule refine_semibin:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
-        runtime = lambda wildcards, attempt: 48*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/refine_semibin", attempt),
     output:
         touch('data/semibin_refined/done')
@@ -1420,7 +1420,7 @@ rule refine_dastool:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
-        runtime = lambda wildcards, attempt: 48*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/refine_dastool", attempt),
     output:
         temporary('bins/quality_report.tsv'),
@@ -1471,7 +1471,7 @@ rule get_abundances:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/coverm_abundances", attempt),
     output:
         "data/coverm_abundances.tsv"
@@ -1506,7 +1506,7 @@ rule finalise_stats:
     threads: 1
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 16*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60*attempt,
+        runtime = lambda wildcards, attempt: 2*60*attempt,
     script:
         "scripts/finalise_stats.py"
 
@@ -1636,7 +1636,7 @@ rule dereplicate_and_get_abundances_paired:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/coverm_abundances_paired", attempt),
     shell:
         pixi_run + " -e coverm "
@@ -1655,7 +1655,7 @@ rule dereplicate_and_get_abundances_interleaved:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/coverm_abundances_interleaved", attempt),
     shell:
         pixi_run + " -e coverm coverm genome -t {threads} -p {config[short_read_mapper_aligner]} -d bins/final_bins/ --interleaved {input.pe_1} --min-covered-fraction 0.0 -x fna > bins/coverm_abundances.tsv 2> {resources.log_path}; "

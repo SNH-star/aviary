@@ -188,7 +188,7 @@ rule read_fraction_recovered:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/fraction_recovered", attempt),
     shell:
         f'{pixi_run} -e coverm {QC_SCRIPTS_DIR}/'+\

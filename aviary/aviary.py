@@ -175,7 +175,7 @@ def main():
 
     performance_group.add_argument(
         '-p', '--pplacer-threads', '--pplacer_threads',
-        help='The number of threads given to pplacer, values above `--max-threads` will be scaled to equal `--max-threads`',
+        help='Threads for pplacer. No longer used by GTDB-Tk, which places genomes with all of the job\'s threads. Values above `--max-threads` are scaled to equal it',
         dest='pplacer_threads',
         default=8,
     )
@@ -189,9 +189,10 @@ def main():
 
     performance_group.add_argument(
         '-m', '--max-memory', '--max_memory',
-        help='Maximum memory for available usage in Gigabytes',
+        help='Maximum memory for available usage in Gigabytes. GTDB-Tk\'s tree placement is limited to this \n'
+             'value when given, and to 64 otherwise. [default: 250]',
         dest='max_memory',
-        default=250,
+        default=None,
     )
 
     misc_group.add_argument(
@@ -999,14 +1000,14 @@ def main():
 
     cluster_group.add_argument(
         '--ani',
-        help='Overall ANI level to dereplicate at with FastANI.',
+        help='Overall ANI level to dereplicate at with skani.',
         dest='ani',
         default=97
     )
 
     cluster_group.add_argument(
         '--precluster-ani', '--precluster_ani',
-        help='Require at least this ANI (from the --precluster-method sketch) for preclustering and to avoid FastANI on distant lineages within preclusters.',
+        help='Require at least this ANI (from the --precluster-method sketch) for preclustering and to avoid skani on distant lineages within preclusters.',
         dest='precluster_ani',
         default=95
     )

@@ -234,7 +234,8 @@ rule gtdbtk:
         done = touch("data/gtdbtk/done")
     params:
         gtdbtk_folder = config['gtdbtk_folder'],
-        pplacer_threads = lambda wildcards, threads: min(threads, config["pplacer_threads"]),
+        # Never let gPlace plan for more memory than the job was given.
+        gplace_max_memory = lambda wildcards, resources: min(config["gplace_max_memory"], resources.mem_mb // 1024),
         extension = config['mag_extension']
     threads:
         config["max_threads"]
@@ -246,11 +247,11 @@ rule gtdbtk:
         'benchmarks/gtdbtk.benchmark.txt'
     shell:
         "export GTDBTK_DATA_PATH={params.gtdbtk_folder} && "
-        "rm -rf data/gtdbtk data/gtdbtk_scratch && "
-        "mkdir -p data/gtdbtk_scratch && "
+        "rm -rf data/gtdbtk && "
         f'{pixi_run} -e gtdbtk '
-        "gtdbtk classify_wf --cpus {threads} --pplacer_cpus {params.pplacer_threads} --extension {params.extension} "
-        "--genome_dir {input.mag_folder} --out_dir data/gtdbtk --scratch_dir data/gtdbtk_scratch "
+        "gtdbtk classify_wf --cpus {threads} --gplace_cpus {threads} --gplace_max_memory {params.gplace_max_memory}G "
+        "--extension {params.extension} "
+        "--genome_dir {input.mag_folder} --out_dir data/gtdbtk "
         "> {resources.log_path} 2>&1 "
 
 rule annotate:

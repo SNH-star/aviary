@@ -162,7 +162,8 @@ def run_metamdbg(input_fastq: str, output_dir: str, long_read_type: str, threads
         (out / "assembly_graph.gfa").touch()
         _note(log, "no assembly graph was produced, so assembly_graph.gfa is empty.")
 
-    # metaMDBG keeps minimizer and corrected-read data here; Aviary never resumes from it.
+    # metaMDBG keeps its checkpoints and intermediate data here. It is left in place when a run
+    # fails, so that a retry resumes, and is only removed once the assembly has succeeded.
     shutil.rmtree(out / "tmp", ignore_errors=True)
 
 

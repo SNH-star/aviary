@@ -98,6 +98,8 @@ def get_snakefile(file="Snakefile"):
 SUBCOMMANDS_WITHOUT_READS = ['annotate', 'cluster', 'download_databases']
 
 # Binners that are skipped unless asked for with --extra-binners.
+DEFAULT_MAX_MEMORY_GB = 250
+DEFAULT_GPLACE_MAX_MEMORY_GB = 64
 OPT_IN_BINNERS = ("scgbinner",)
 
 # Names accepted by --extra-binners that stand for one or more skip-list entries.
@@ -116,7 +118,11 @@ class Processor:
         self.resources = args.resources
         self.output = os.path.abspath(args.output)
         self.threads = args.max_threads
-        self.max_memory = args.max_memory
+        self.max_memory = args.max_memory if args.max_memory is not None else DEFAULT_MAX_MEMORY_GB
+        # gPlace holds the whole bacterial tree (~310 GB) unless limited, so it gets a
+        # lower default than the rest of the pipeline.
+        self.gplace_max_memory = (
+            args.max_memory if args.max_memory is not None else DEFAULT_GPLACE_MAX_MEMORY_GB)
         self.workflows = args.workflow
         self.request_gpu = args.request_gpu
         self.method_skip = self._resolve_method(getattr(args, "method", None))
@@ -711,6 +717,7 @@ class Processor:
         conf["max_threads"] = int(self.threads)
         conf["pplacer_threads"] = int(self.pplacer_threads)
         conf["max_memory"] = int(self.max_memory)
+        conf["gplace_max_memory"] = int(self.gplace_max_memory)
         conf["request_gpu"] = self.request_gpu
         conf["strict"] = self.strict
         conf["short_reads_1"] = self.pe1

@@ -29,6 +29,7 @@ max_threads:
     8
 pplacer_threads:
     8
+gplace_max_memory:
 max_memory:
     250
 genome_size:
