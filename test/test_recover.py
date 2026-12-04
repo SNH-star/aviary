@@ -1080,6 +1080,56 @@ class Tests(unittest.TestCase):
                        if isinstance(spec, dict) and ("git" in spec or "path" in spec)}
         self.assertEqual(from_source, {})
 
+    def _run_scgbinner_shell(self, finds_bins, flags=""):
+        """Run SCGBinner's printed command in a scratch directory, with a stand-in SCGBinner.
+
+        Returns (exit status, names in data/scgbinner_bins, log text)."""
+        output, _ = self._recover_dryrun(f"--extra-binners scgbinner {flags}", print_commands=True)
+        (command,) = re.findall(r"Shell command: ([^\n]*-e scgbinner [^\n]*)", output)
+        # Drop the pixi activation and send the log somewhere that still exists after the dry run.
+        command, activations = re.subn(r"pixi run [^;]*?-e scgbinner ", "", command)
+        command, redirects = re.subn(r"> \S+ 2>&1", "> binner.log 2>&1", command)
+        self.assertEqual((activations, redirects), (1, 1), command)
+
+        result_dir = "data/scgbinner_bins/scgbinner_res/SCGBINNER_result"
+        pipeline = f"mkdir -p {result_dir}\n"
+        if finds_bins:
+            pipeline += f"echo '>contig_1' > {result_dir}/bin.0.fa\n"
+        with tempfile.TemporaryDirectory() as workdir:
+            os.makedirs(os.path.join(workdir, "data", "binning_bams"))
+            with open(os.path.join(workdir, "run_scgbinner.sh"), "w") as handle:
+                handle.write(pipeline)
+            # The rule asks python where SCGBinner is installed.
+            python = os.path.join(workdir, "python")
+            with open(python, "w") as handle:
+                handle.write(f"#!/usr/bin/env bash\necho '{workdir}'\n")
+            os.chmod(python, 0o755)
+            status = subprocess.run(
+                ["bash", "-c", command], cwd=workdir,
+                env={**os.environ, "PATH": f"{workdir}{os.pathsep}{os.environ['PATH']}"}).returncode
+            written = set(os.listdir(os.path.join(workdir, "data", "scgbinner_bins")))
+            with open(os.path.join(workdir, "binner.log")) as handle:
+                log = handle.read()
+        return status, written, log
+
+    def test_scgbinner_with_bins_is_marked_really_done(self):
+        status, written, log = self._run_scgbinner_shell(finds_bins=True)
+        self.assertEqual(status, 0, log)
+        self.assertLessEqual({"bin.0.fna", "done", "really_done"}, written)
+
+    def test_scgbinner_without_bins_is_not_marked_really_done_and_aviary_carries_on(self):
+        status, written, log = self._run_scgbinner_shell(finds_bins=False)
+        self.assertEqual(status, 0, log)
+        self.assertIn("done", written)
+        self.assertNotIn("really_done", written)
+        self.assertRegex(log, r"ERROR: scgbinner .*produced no \.fna bins")
+
+    def test_scgbinner_without_bins_fails_the_job_under_strict(self):
+        status, written, log = self._run_scgbinner_shell(finds_bins=False, flags="--strict")
+        self.assertNotEqual(status, 0)
+        self.assertFalse(written & {"done", "really_done"}, written)
+        self.assertRegex(log, r"ERROR: scgbinner .*produced no \.fna bins")
+
     def test_scgbinner_comes_from_bioconda_with_the_libraries_it_does_not_declare(self):
         import tomllib
         root = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "aviary")

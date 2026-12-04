@@ -31,6 +31,8 @@ import unittest
 import glob
 import random
 import re
+import signal
+import time
 
 data = os.path.join(os.path.dirname(__file__), 'data')
 
@@ -41,6 +43,22 @@ else:
 
 singlem_metapackage = os.environ.get("SINGLEM_METAPACKAGE_PATH", "")
 singlem_args = f"--skip-singlem false --singlem-metapackage-path {singlem_metapackage}" if singlem_metapackage else ""
+
+# The queue tests run on toy data, so ask the queue for an hour per job instead
+# of the day or more each rule requests for real samples.
+QUEUE_TEST_MINUTES = 60
+_MODULES = os.path.join(os.path.dirname(__file__), "..", "aviary", "modules")
+
+
+def short_queue_args() -> str:
+    """Return the `aviary` argument capping every rule's runtime for queue tests."""
+    rules: set[str] = set()
+    for path in glob.glob(os.path.join(_MODULES, "**", "*.smk"), recursive=True):
+        with open(path) as handle:
+            rules.update(re.findall(r"^\s*rule\s+(\w+)", handle.read(), re.MULTILINE))
+    limits = " ".join(f"{rule}:runtime={QUEUE_TEST_MINUTES}" for rule in sorted(rules))
+    return f'--snakemake-cmds " --set-resources {limits}" '
+
 
 def setup_output_dir(output_dir):
     try:
@@ -173,6 +191,71 @@ def assert_coverage_has_depths(testcase, path):
     testcase.assertTrue(any(depth > 0 for depth in depths),
                         f"all depths zero in {path} -- did any reads map?")
 
+# Binners need more contigs than the toy assembly holds, but every extra copy
+# spreads the same long reads more thinly, so this is far below the 100 copies
+# the short-read binner tests use.
+PBSIM_ASSEMBLY_COPIES = 10
+
+# Output directory under data/ for each binner that a method can run.
+BINNER_DIRS = {
+    "quickbin": "quickbin_bins",
+    "metabat2": "metabat_bins_2",
+    "metabat_sspec": "metabat_bins_sspec",
+    "vamb": "vamb_bins",
+    "metacat": "metacat_bins",
+    "maxbin2": "maxbin2_bins",
+    "semibin": "semibin_bins",
+    "rosella": "rosella_bins",
+    "scgbinner": "scgbinner_bins",
+}
+QUICK = ("quickbin", "metabat2", "metabat_sspec", "vamb", "metacat")
+NORMAL = QUICK + ("maxbin2", "semibin")
+EXHAUSTIVE = NORMAL + ("rosella", "scgbinner")
+METHOD_BINNERS = {"quick": QUICK, "normal": NORMAL, "exhaustive": EXHAUSTIVE}
+
+
+def run_pbsim_recovery(name: str, extra_args: str) -> str:
+    """Run a full long-read-only recovery and return its Aviary output directory."""
+    output_dir = os.path.join("example", name)
+    setup_output_dir(output_dir)
+    assembly = os.path.join(output_dir, "assembly.fasta")
+    write_inflated_assembly(f"{data}/assembly.fasta", assembly, copies=PBSIM_ASSEMBLY_COPIES)
+
+    aviary_out = f"{output_dir}/aviary_out"
+    cmd = (
+        f"aviary recover "
+        f"--assembly {assembly} "
+        f"-o {aviary_out} "
+        f"-l {data}/pbsim.fq.gz "
+        f"--longread-type ont "
+        f"--min-read-size 10 --min-mean-q 1 "
+        # Toy data gives low-completeness bins, as in the other long-read tests.
+        f"--min-completeness 20 --max-contamination 20 "
+        f"--refinery-max-iterations 0 "
+        # A failed binner must fail the test rather than be skipped over.
+        f"--strict "
+        f"{singlem_args} "
+        f"{extra_args} "
+    )
+    subprocess.run(cmd, shell=True, check=True)
+    return aviary_out
+
+
+def assert_method_recovery(
+    testcase: unittest.TestCase, aviary_out: str, method: str, refiner_dir: str
+) -> None:
+    """Assert the method's binners, and only those, ran and the refiner produced bins."""
+    expected = METHOD_BINNERS[method]
+    for binner, directory in BINNER_DIRS.items():
+        done = os.path.isfile(f"{aviary_out}/data/{directory}/done")
+        testcase.assertEqual(done, binner in expected, f"{binner} with --method {method}")
+
+    testcase.assertTrue(os.path.isfile(f"{aviary_out}/data/{refiner_dir}/done"))
+    testcase.assertTrue(glob.glob(f"{aviary_out}/bins/final_bins/*.fna"), "no final bins")
+    with open(f"{aviary_out}/bins/bin_info.tsv") as handle:
+        testcase.assertGreater(sum(1 for _ in handle), 1, "bin_info.tsv lists no bins")
+
+
 # We have a separate class for qsub tests (tests that run aviary with the CMR
 # aqua snakemake profile) so that there is no need to run other expensive tests
 # when running qsub tests.
@@ -190,6 +273,7 @@ class TestsQsub(unittest.TestCase):
             f"-n 16 -t 16 --max-memory 64 --local-cores 1 "
             f"--strict "
             f"--snakemake-profile aqua --cluster-retries 3 "
+            f"{short_queue_args()}"
         )
         subprocess.run(cmd, shell=True, check=True)
 
@@ -237,6 +321,7 @@ class TestsQsub(unittest.TestCase):
             # suite. The binner rules wipe their output dir first, so a retry is
             # a clean re-run. Matches the non-GPU sibling test, which uses 3.
             f"--snakemake-profile aqua --cluster-retries 2 "
+            f"{short_queue_args()}"
         )
         subprocess.run(cmd, shell=True, check=True)
 
@@ -245,6 +330,24 @@ class TestsQsub(unittest.TestCase):
         with open(bin_info_path) as f:
             num_lines = sum(1 for _ in f)
         self.assertTrue(num_lines >= 3)
+
+    def check_pbsim_method_gpu(self, method: str) -> None:
+        out = run_pbsim_recovery(
+            f"test_pbsim_method_{method}_gpu",
+            f"--method {method} --request-gpu "
+            f"-n 16 -t 16 --max-memory 64 --local-cores 1 "
+            f"--snakemake-profile aqua --cluster-retries 2 {short_queue_args()}",
+        )
+        assert_method_recovery(self, out, method, "das_tool_bins_pre_refine")
+
+    def test_pbsim_method_quick_gpu(self):
+        self.check_pbsim_method_gpu("quick")
+
+    def test_pbsim_method_normal_gpu(self):
+        self.check_pbsim_method_gpu("normal")
+
+    def test_pbsim_method_exhaustive_gpu(self):
+        self.check_pbsim_method_gpu("exhaustive")
 
 @pytest.mark.expensive
 class Tests(unittest.TestCase):
@@ -607,55 +710,6 @@ class Tests(unittest.TestCase):
         self.assertTrue(os.path.getsize(f"{output_dir}/aviary_out/logs/metamdbg_assembly.log") > 0)
         for name in ("assembly.fasta", "assembly_info.txt", "assembly_graph.gfa"):
             self.assertTrue(os.path.isfile(f"{output_dir}/aviary_out/data/metamdbg/{name}"), name)
-
-    def test_recovery_method_quick(self):
-        output_dir = os.path.join("example", "test_recovery_method_quick")
-        setup_output_dir(output_dir)
-        cmd = (
-            f"aviary recover "
-            f"--assembly {data}/assembly.fasta "
-            f"-o {output_dir}/aviary_out "
-            f"-1 {data}/wgsim.1.fq.gz "
-            f"-2 {data}/wgsim.2.fq.gz "
-            f"--method quick "
-            f"--binning-only "
-            f"--skip-qc "
-            f"--refinery-max-iterations 0 "
-            f"-n 32 -t 32 "
-            f"--strict "
-        )
-        subprocess.run(cmd, shell=True, check=True)
-
-        self.assertTrue(os.path.isfile(f"{output_dir}/aviary_out/bins/bin_info.tsv"))
-        # Binners outside the quick method must not have run.
-        for binner in ("semibin", "maxbin2", "rosella", "scgbinner"):
-            self.assertFalse(
-                os.path.exists(f"{output_dir}/aviary_out/data/{binner}_bins/done"),
-                f"{binner} ran although it is not part of --method quick")
-
-    def test_recovery_refiner_binette(self):
-        # Needs a CheckM2 database (CHECKM2DB), as Binette scores bins with it.
-        output_dir = os.path.join("example", "test_recovery_refiner_binette")
-        setup_output_dir(output_dir)
-        cmd = (
-            f"aviary recover "
-            f"--assembly {data}/assembly.fasta "
-            f"-o {output_dir}/aviary_out "
-            f"-1 {data}/wgsim.1.fq.gz "
-            f"-2 {data}/wgsim.2.fq.gz "
-            f"--method quick "
-            f"--refiner binette "
-            f"--skip-qc "
-            f"-n 32 -t 32 "
-            f"--strict "
-        )
-        subprocess.run(cmd, shell=True, check=True)
-
-        self.assertTrue(os.path.isfile(f"{output_dir}/aviary_out/data/binette_bins_pre_refine/done"))
-        self.assertTrue(glob.glob(f"{output_dir}/aviary_out/data/binette_bins_pre_refine/final_bins/*.fa"))
-        # DAS Tool must not run when Binette is the refiner.
-        self.assertFalse(os.path.exists(f"{output_dir}/aviary_out/data/das_tool_bins_pre_refine/done"))
-        self.assertTrue(os.path.isfile(f"{output_dir}/aviary_out/bins/bin_info.tsv"))
 
     def test_short_read_recovery_semibin(self):
         suffix = "_gpu" if os.environ.get("TEST_REQUEST_GPU") == "1" else ""
@@ -1615,6 +1669,147 @@ class Tests(unittest.TestCase):
         if printed_paths:
             # Normalize whitespace and test for existence of at least one printed log
             self.assertTrue(any(os.path.exists(p.strip()) for p in printed_paths))
+
+    def check_pbsim_method(self, method: str) -> None:
+        out = run_pbsim_recovery(f"test_pbsim_method_{method}", f"--method {method} -n 32 -t 32")
+        assert_method_recovery(self, out, method, "das_tool_bins_pre_refine")
+
+    def test_pbsim_method_quick(self):
+        self.check_pbsim_method("quick")
+
+    def test_pbsim_method_normal(self):
+        self.check_pbsim_method("normal")
+
+    def test_pbsim_method_exhaustive(self):
+        self.check_pbsim_method("exhaustive")
+
+    def test_hybrid_assembly_metamdbg(self):
+        output_dir = os.path.join("example", "test_hybrid_assembly_metamdbg")
+        setup_output_dir(output_dir)
+        aviary_out = f"{output_dir}/aviary_out"
+        cmd = (
+            f"aviary assemble "
+            f"-o {aviary_out} "
+            f"-1 {data}/wgsim.1.fq.gz "
+            f"-2 {data}/wgsim.2.fq.gz "
+            f"-l {data}/pbsim.fq.gz "
+            f"--longread-type ont "
+            f"--long-read-assembler metamdbg "
+            f"--min-read-size 10 --min-mean-q 1 "
+            f"-n 32 -t 32 "
+        )
+        subprocess.run(cmd, shell=True, check=True)
+
+        self.assertTrue(os.path.isfile(f"{aviary_out}/data/metamdbg/assembly.fasta"))
+        self.assertGreater(os.path.getsize(f"{aviary_out}/data/final_contigs.fasta"), 0)
+
+    def test_metamdbg_resumes_from_its_checkpoints(self):
+        # A job killed by walltime or memory is retried in the same directory, so
+        # the wrapper must keep metaMDBG's checkpoints and metaMDBG must reuse them.
+        output_dir = os.path.abspath(os.path.join("example", "test_metamdbg_checkpoint"))
+        setup_output_dir(output_dir)
+        asm_dir = os.path.join(output_dir, "metamdbg")
+        checkpoints = os.path.join(asm_dir, "tmp", "checkpoints")
+        reads = os.path.abspath(f"{data}/pbsim.fq.gz")
+        repo = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        in_env = ["pixi", "run", "--frozen", "--manifest-path",
+                  f"{repo}/aviary/pixi.toml", "-e", "metamdbg"]
+        wrapper = in_env + [
+            "python", f"{repo}/aviary/modules/assembly/scripts/run_metamdbg.py",
+            "--input-fastq", reads, "--output-dir", asm_dir, "--long-read-type", "ont",
+            "--threads", "8", "--log", os.path.join(output_dir, "first.log"),
+        ]
+
+        # Kill the whole process group once a late assembly pass has been checkpointed.
+        process = subprocess.Popen(wrapper, start_new_session=True)
+        late_pass = os.path.join(checkpoints, "k50_createGraph.checkpoint")
+        deadline = time.monotonic() + 1800
+        while process.poll() is None and not os.path.exists(late_pass):
+            self.assertLess(time.monotonic(), deadline, "metaMDBG never reached k50")
+            time.sleep(0.05)
+        self.assertIsNone(process.poll(), "metaMDBG finished before it could be interrupted")
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+
+        early = [os.path.join(checkpoints, name) for name in
+                 ("convertReadsToMinimizerSpace.checkpoint", "correctReads.checkpoint")]
+        written = [os.stat(path).st_mtime_ns for path in early]
+
+        # The same assembly command again, run directly so tmp/ survives to be inspected.
+        subprocess.run(in_env + [
+            "metaMDBG", "asm", "--out-dir", asm_dir, "--in-ont", reads, "--threads", "8",
+        ], check=True)
+
+        self.assertEqual([os.stat(path).st_mtime_ns for path in early], written,
+                         "metaMDBG redid steps that were already checkpointed")
+        self.assertGreater(os.path.getsize(os.path.join(asm_dir, "contigs.fasta.gz")), 0)
+
+    def test_pbsim_refiner_binette(self):
+        # Needs a CheckM2 database (CHECKM2DB), as Binette scores bins with it.
+        out = run_pbsim_recovery(
+            "test_pbsim_refiner_binette", "--method quick --refiner binette -n 32 -t 32")
+        assert_method_recovery(self, out, "quick", "binette_bins_pre_refine")
+        # DAS Tool must not run when Binette is the refiner.
+        self.assertFalse(os.path.exists(f"{out}/data/das_tool_bins_pre_refine/done"))
+
+    def test_pbsim_complete_metamdbg_method_quick_binette(self):
+        # Reads to final results with all three new options. Needs CHECKM2DB.
+        output_dir = os.path.join("example", "test_pbsim_complete_metamdbg_binette")
+        setup_output_dir(output_dir)
+        aviary_out = f"{output_dir}/aviary_out"
+        cmd = (
+            f"aviary complete "
+            f"-o {aviary_out} "
+            f"-l {data}/pbsim.fq.gz "
+            f"--longread-type ont "
+            f"--long-read-assembler metamdbg "
+            f"--method quick "
+            f"--refiner binette "
+            f"--min-read-size 10 --min-mean-q 1 "
+            f"--min-completeness 20 --max-contamination 20 "
+            f"--refinery-max-iterations 0 "
+            f"--strict "
+            f"{singlem_args} "
+            f"-n 32 -t 32 "
+        )
+        subprocess.run(cmd, shell=True, check=True)
+
+        self.assertTrue(os.path.isfile(f"{aviary_out}/data/metamdbg/assembly.fasta"))
+        self.assertGreater(os.path.getsize(f"{aviary_out}/data/final_contigs.fasta"), 0)
+        assert_method_recovery(self, aviary_out, "quick", "binette_bins_pre_refine")
+
+    def test_pbsim_cluster_two_recoveries(self):
+        # Two real recoveries of the same data, then `aviary cluster` on both.
+        runs = [
+            os.path.abspath(run_pbsim_recovery(
+                f"test_pbsim_cluster_run{i}", "--method quick -n 32 -t 32"))
+            for i in (1, 2)
+        ]
+        output_dir = os.path.join("example", "test_pbsim_cluster")
+        setup_output_dir(output_dir)
+        aviary_out = f"{output_dir}/aviary_out"
+        cmd = (
+            f"aviary cluster "
+            f"--input-runs {' '.join(runs)} "
+            f"-o {aviary_out} "
+            f"-n 32 -t 32 "
+        )
+        subprocess.run(cmd, shell=True, check=True)
+
+        with open(f"{aviary_out}/data/dereplicated_clusters.txt") as handle:
+            clusters: dict[str, list[str]] = {}
+            for line in handle:
+                representative, member = line.rstrip("\n").split("\t")
+                clusters.setdefault(representative, []).append(member)
+        # The runs hold the same genomes, so some cluster must span both.
+        self.assertTrue(
+            any(all(any(m.startswith(run + "/") for m in members) for run in runs)
+                for members in clusters.values()),
+            f"no cluster spans both runs: {clusters}")
+        self.assertTrue(glob.glob(f"{aviary_out}/representative_genomes/*.fna"))
+        for name in ("representative_paths.txt", "representative_info.txt"):
+            self.assertGreater(os.path.getsize(f"{aviary_out}/data/{name}"), 0, name)
+
 
 if __name__ == "__main__":
     unittest.main()
