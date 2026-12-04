@@ -5,6 +5,52 @@ FILTERED_BINS_DIR = "data/filtered_bins"
 from aviary.modules.common import pixi_run, setup_log
 logs_dir = "logs"
 
+# Bin refiner that merges the binners' output (--refiner). Whichever one runs, its
+# bins are scored by checkm_das_tool and then go through refine_dastool, so the
+# per-refiner differences are confined to these paths.
+REFINER = config.get("refiner", "dastool")
+REFINER_PRE_REFINE_DIR = {
+    "dastool": "data/das_tool_bins_pre_refine",
+    "binette": "data/binette_bins_pre_refine",
+}[REFINER]
+REFINER_BINS_DIR = {
+    "dastool": f"{REFINER_PRE_REFINE_DIR}/das_tool_DASTool_bins/",
+    "binette": f"{REFINER_PRE_REFINE_DIR}/final_bins/",
+}[REFINER]
+REFINER_BIN_EXTENSION = "fa"
+# DAS Tool puts no upper limit on bin size, but Binette's own default is 10 Mb, which would
+# silently drop larger genomes. Match DAS Tool.
+BINETTE_MAX_BIN_LENGTH = 1_000_000_000
+# Binette already discards bins above the contamination limit when it selects them, so the
+# Rosella refinery has nothing to split. With 0 iterations refine_dastool still finalises the
+# output (bins/final_bins/*.fna, bins/quality_report.tsv) and applies the same contamination
+# limit to the CheckM2 rescoring, but runs no Rosella refinement.
+REFINER_RUNS_ROSELLA_REFINERY = REFINER != "binette"
+
+
+def refiner_binner_inputs(wildcards):
+    """Inputs shared by every bin refiner: the done marker of each binner that was not skipped."""
+    skip = config["skip_binners"]
+    return {
+        "large_contigs_done": "data/done/filter_contigs_by_size.done",
+        "fasta": "data/large_contigs.fasta",
+        "metabat2_done": [] if "metabat2" in skip else "data/metabat2_refined/done",
+        "concoct_done": [] if "concoct" in skip else "data/concoct_bins/done",
+        "maxbin_done": [] if "maxbin2" in skip else "data/maxbin2_bins/done",
+        "metabat_sspec": [] if "metabat_sspec" in skip else "data/metabat_bins_sspec/done",
+        "metabat_spec": [] if "metabat_spec" in skip else "data/metabat_bins_spec/done",
+        "metabat_ssens": [] if "metabat_ssens" in skip else "data/metabat_bins_ssens/done",
+        "metabat_sense": [] if "metabat_sens" in skip else "data/metabat_bins_sens/done",
+        "rosella_done": [] if "rosella" in skip else "data/rosella_refined/done",
+        "semibin_done": [] if "semibin" in skip else "data/semibin_refined/done",
+        "comebin_done": [] if "comebin" in skip else "data/comebin_bins/done",
+        "quickbin_done": [] if "quickbin" in skip else "data/quickbin_bins/done",
+        "vamb_done": [] if "vamb" in skip else "data/vamb_bins/done",
+        "taxvamb_done": [] if "taxvamb" in skip else "data/taxvamb_bins/done",
+        "metacat_done": [] if "metacat" in skip else "data/metacat_bins/done",
+        "scgbinner_done": [] if "scgbinner" in skip else "data/scgbinner_bins/done",
+    }
+
 localrules: vamb_skip, recover_mags, recover_mags_no_singlem
 
 ruleorder: prepare_binning_files_gather > prepare_binning_files
@@ -82,7 +128,7 @@ rule prepare_binning_files:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/coverm_prepare", attempt),
     benchmark:
         "benchmarks/prepare_binning_files.benchmark.txt"
@@ -93,6 +139,14 @@ rule prepare_binning_files:
         --short-reads-1 {config[short_reads_1]} \
         --short-reads-2 {config[short_reads_2]} \
         --long-read-type {config[long_read_type]} \
+        --long-read-mapper {config[long_read_mapper]} \
+        --long-read-mapper-model {config[long_read_mapper_model]} \
+        --minibwa-params '{config[minibwa_params]}' \
+        --bwa-params '{config[bwa_params]}' \
+        --strobealign-params '{config[strobealign_params]}' \
+        --minimap2-params '{config[minimap2_params]}' \
+        --rammap-params '{config[rammap_params]}' \
+        --short-read-mapper {config[short_read_mapper]} \
         --input-fasta {input.input_fasta} \
         --bam-cache {params.bam_cache} \
         --working-dir {params.working_dir} \
@@ -127,7 +181,8 @@ def select_split_samples(wildcards, read_type):
     end = (split + 1) * split_size
     split_reads = reads[start:end]
 
-    output = list(set(split_reads) & set(read_data))
+    read_data_set = set(read_data)
+    output = [r for r in split_reads if r in read_data_set]
 
     return output if output else "none"
 
@@ -150,7 +205,7 @@ rule prepare_binning_files_split:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/coverm_prepare_{wildcards.split}", attempt),
     benchmark:
         "benchmarks/prepare_binning_files_split_{split}.benchmark.txt"
@@ -161,6 +216,14 @@ rule prepare_binning_files_split:
         --short-reads-1 {params.short_reads_1} \
         --short-reads-2 {params.short_reads_2} \
         --long-read-type {config[long_read_type]} \
+        --long-read-mapper {config[long_read_mapper]} \
+        --long-read-mapper-model {config[long_read_mapper_model]} \
+        --minibwa-params '{config[minibwa_params]}' \
+        --bwa-params '{config[bwa_params]}' \
+        --strobealign-params '{config[strobealign_params]}' \
+        --minimap2-params '{config[minimap2_params]}' \
+        --rammap-params '{config[rammap_params]}' \
+        --short-read-mapper {config[short_read_mapper]} \
         --input-fasta {input.input_fasta} \
         --bam-cache {params.bam_cache} \
         --working-dir {params.working_dir} \
@@ -174,6 +237,15 @@ rule prepare_binning_files_split:
 def get_number_of_splits():
     return (get_num_samples() + config["coverage_samples_per_split"] - 1) // config["coverage_samples_per_split"]
 
+def get_semibin_mode():
+    """
+    Return the configured SemiBin mode.
+    Supports the older semibin_multi config key for compatibility with early test configs.
+    """
+    if "semibin_mode" in config:
+        return config["semibin_mode"]
+    return "multi" if config.get("semibin_multi", False) else "single"
+
 rule prepare_binning_files_gather:
     input:
         maxbin_coverages = expand("data/{split}/maxbin.cov.list", split=range(get_number_of_splits())),
@@ -184,7 +256,7 @@ rule prepare_binning_files_gather:
     threads: 1
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 16*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60*attempt,
+        runtime = lambda wildcards, attempt: 6*60*attempt,
     benchmark:
         "benchmarks/prepare_binning_files_gather.benchmark.txt"
     run:
@@ -225,7 +297,7 @@ rule get_bam_indices:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60*attempt,
+        runtime = lambda wildcards, attempt: 6*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/get_bam_indices", attempt),
     shell:
         f"bash -c 'ls data/binning_bams/*.bam | {pixi_run}" + " -e coverm parallel -j 1 samtools index -@ {threads} {{}} {{}}.bai' &> {resources.log_path}"
@@ -244,7 +316,7 @@ rule maxbin2:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
-        runtime = lambda wildcards, attempt: 72*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/maxbin2", attempt),
     output:
         "data/maxbin2_bins/done"
@@ -271,7 +343,7 @@ rule concoct:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
-        runtime = lambda wildcards, attempt: 72*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/concoct", attempt),
     output:
         "data/concoct_bins/done"
@@ -283,11 +355,75 @@ rule concoct:
         "mkdir -p data/concoct_working && "
         "cut_up_fasta.py {input.fasta} -c 10000 -o 0 --merge_last -b data/concoct_working/contigs_10K.bed > data/concoct_working/contigs_10K.fa 2> {resources.log_path} && "
         "concoct_coverage_table.py data/concoct_working/contigs_10K.bed data/binning_bams/*.bam > data/concoct_working/coverage_table.tsv 2>> {resources.log_path} && "
-        "concoct --threads {threads} -l {params.min_contig_size} --composition_file data/concoct_working/contigs_10K.fa --coverage_file data/concoct_working/coverage_table.tsv -b data/concoct_working/ 2>/dev/null && "
+        "concoct --threads {threads} -l {params.min_contig_size} --composition_file data/concoct_working/contigs_10K.fa --coverage_file data/concoct_working/coverage_table.tsv -b data/concoct_working/ 2>> {resources.log_path} && "
         "merge_cutup_clustering.py data/concoct_working/clustering_gt{params.min_contig_size}.csv > data/concoct_working/clustering_merged.csv 2>> {resources.log_path} && "
         "mkdir -p data/concoct_bins && "
-        "extract_fasta_bins.py {input.fasta} data/concoct_working/clustering_merged.csv --output_path data/concoct_bins/ >> {resources.log_path} 2>&1 "
+        "extract_fasta_bins.py {input.fasta} data/concoct_working/clustering_merged.csv --output_path data/concoct_bins/ >> {resources.log_path} 2>&1 ' "
         "&& touch {output[0]} {params.really_done} {params.touch}"
+
+
+rule scgbinner:
+    """
+    SCGBinner (opt-in with --extra-binners scgbinner; reads the binning BAMs; GPU environment with --request-gpu). Bins land under scgbinner_res/SCGBINNER_result/.
+    """
+    input:
+        large_contigs_done = "data/done/filter_contigs_by_size.done",
+        fasta = "data/large_contigs.fasta",
+        bams_indexed = ancient("data/binning_bams/done")
+    output:
+        done = "data/scgbinner_bins/done"
+    threads:
+        config["max_threads"]
+    params:
+        pixi_env = "scgbinner-gpu" if config["request_gpu"] else "scgbinner",
+        touch = "" if config["strict"] else "|| (mkdir -p data/scgbinner_bins && touch data/scgbinner_bins/done)",
+        really_done = "data/scgbinner_bins/really_done",
+    resources:
+        mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
+        runtime = lambda wildcards, attempt: 24*60*attempt,
+        gpus = 1 if config["request_gpu"] else 0,
+        gpu = 1 if config["request_gpu"] else 0,
+        log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/scgbinner", attempt),
+    benchmark:
+        "benchmarks/scgbinner.benchmark.txt"
+    shell:
+        "rm -rf data/scgbinner_bins/; mkdir -p data/scgbinner_bins; unset CUDA_VISIBLE_DEVICES; " + \
+        pixi_run + " -e {params.pixi_env} bash -e -o pipefail -c '"
+        "( "
+        # PYTHONNOUSERSITE: scgbinner produced an empty bin table. A ~/.local numpy 2.0 leaking into
+        # the environment is a candidate cause; force the env's packages. (If it still emits no
+        # bins, the cause is upstream in scgbinner itself, not the environment.)
+        "export PYTHONNOUSERSITE=1 && "
+        # SCGBinner's own console wrapper discards the exit status of its stages, so run its shell
+        # pipeline directly: with -e and pipefail a failed stage (including clustering) stops the rule.
+        "SCG_DIR=$(python -c \"import importlib.util as u, os, sys; print(os.path.dirname(u.find_spec(sys.argv[1]).origin))\" SCGBinner) || exit $?; "
+        "bash -e -o pipefail \"$SCG_DIR/run_scgbinner.sh\" -a {input.fasta} -o data/scgbinner_bins -b \"$(echo data/binning_bams/*.bam)\" -t {threads} || exit $?; "
+        "for f in data/scgbinner_bins/scgbinner_res/SCGBINNER_result/*.fa data/scgbinner_bins/scgbinner_res/SCGBINNER_result/*.fasta data/scgbinner_bins/scgbinner_res/SCGBINNER_result/*.fna; do if [ -e \"$f\" ]; then mv \"$f\" \"data/scgbinner_bins/$(basename \"${{f%.*}}\").fna\" || exit $?; fi; done; "
+        # Fail loudly if nothing was produced, instead of falling through to
+        # `touch done`. In benchmark v0.4.3-787 (scgbinner/ERR599108) scgbinner
+        # exited 0 having created no SCGBINNER_result/ directory, no bins, and
+        # a 0-byte log -- so `done` and `really_done` were written anyway. That
+        # stale marker then satisfied snakemake on every later attempt: the
+        # 2026-07-13 run never re-executed this rule (its log is still dated
+        # 2026-07-06) and simply proceeded to das_tool, which reported
+        # "Bin definition file data/scgbinner_bins.tsv is empty" and aborted
+        # the whole run. A success marker must never be written for an empty
+        # result, or the failure becomes both invisible and sticky.
+        "if ! ls data/scgbinner_bins/*.fna >/dev/null 2>&1; then "
+        # Double-quoted, NOT single-quoted: this whole block is already inside
+        # a single-quoted `bash -c '...'` argument one level up (the pixi run
+        # invocation below). A nested single-quoted string here doesn't
+        # nest -- its opening quote silently closes the OUTER one early,
+        # dumping the rest of this message as bare unquoted bash. The
+        # parenthesis in "(expected them under...)" was landing unquoted and
+        # produced exactly: /bin/bash: -c: line 1: syntax error near
+        # unexpected token `(' on every single attempt (verified in
+        # ~/qsub_logs/2026-07-23/snakejobscgbinner.6.sh-18 and -27).
+        "echo \"ERROR: scgbinner exited 0 but produced no .fna bins in data/scgbinner_bins/ "
+        "(expected them under scgbinner_res/SCGBINNER_result/). Refusing to write the done marker.\" >&2; "
+        "exit 1; fi; "
+        ") > {resources.log_path} 2>&1 "
+        "&& touch {output[0]} {params.really_done} {params.touch}'"
 
 
 rule vamb_jgi_filter:
@@ -304,7 +440,7 @@ rule vamb_jgi_filter:
     threads: 1
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 16*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60*attempt,
+        runtime = lambda wildcards, attempt: 2*60*attempt,
     params:
         min_contig_size = config['min_contig_size']
     run:
@@ -314,9 +450,30 @@ rule vamb_jgi_filter:
         coverm_out.to_csv("data/coverm.filt.cov", sep='\t', index=False)
 
 
+# Single source of truth for whether the SemiBin2-concatenated FASTA is the
+# reference for this run. Keyed off get_semibin_mode() (the user's explicit
+# --semibin-mode), NOT a separate len(fasta)>1 check, so filter_contigs_by_size
+# and the `semibin` rule can never disagree about which fasta is authoritative.
+# processor.py guarantees mode==multi implies >=2 assemblies were provided
+# (single-assembly-multi is only a warning), so this stays correct there too.
+def _use_concatenated_assembly():
+    return get_semibin_mode() == "multi"
+
+
+def _filter_contigs_input(wildcards):
+    """
+    In multi mode, use the SemiBin2-concatenated FASTA (unique sample:contig
+    headers) so all binners work from one deduplicated reference. Otherwise use
+    the assembly directly.
+    """
+    if _use_concatenated_assembly():
+        return "data/semibin_multi_prep/concatenated.fa"
+    return ancient(config["fasta"])
+
+
 rule filter_contigs_by_size:
     input:
-        fasta = ancient(config["fasta"]),
+        fasta = _filter_contigs_input,
     output:
         done = touch("data/done/filter_contigs_by_size.done"),
         fasta = "data/large_contigs.fasta",
@@ -325,9 +482,82 @@ rule filter_contigs_by_size:
     resources:
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/filter_contigs_by_size", attempt),
     shell:
-        # use seqtkit
+        # Do NOT strip the "samplename:" prefix concatenate_fasta adds in multi
+        # mode. An earlier version stripped it, believing SemiBin2 re-suffixed
+        # bin contigs some other way -- it does not. Two assemblies produced by
+        # the same assembler routinely share contig names (NODE_1, k141_1, ...),
+        # so stripping the ONE prefix that keeps them unique collapses both
+        # samples' contigs to identical headers -- confirmed in practice: it
+        # broke minimap2/samtools indexing outright with a duplicate SAM header
+        # entry. Keeping "sample:contig" here matches concatenated.fa exactly,
+        # which is the same identifier space SemiBin2 itself relies on for
+        # uniqueness across samples -- so it's the one naming scheme guaranteed
+        # not to collide, and downstream mapping (checkm/refine_semibin/das_tool)
+        # sees the identical name in the reference and in the bins either way.
         f"{pixi_run} -e seqkit "
-        "seqkit seq --only-id -m {params.min_contig_size} {input.fasta} > {output.fasta} 2> {resources.log_path}"
+        "seqkit seq --only-id -m {params.min_contig_size} {input.fasta} "
+        "> {output.fasta} 2> {resources.log_path}"
+
+
+rule semibin_multi_prepare:
+    input:
+        fastas = ancient(config["fasta"]) if config["fasta"] != "none" else [],
+    output:
+        concatenated = "data/semibin_multi_prep/concatenated.fa",
+    params:
+        min_len = config["min_contig_size"],
+    resources:
+        log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/semibin_multi_prepare", attempt),
+    shell:
+        pixi_run + " -e semibin SemiBin2 concatenate_fasta "
+        "-i {input.fastas} "
+        "-o data/semibin_multi_prep "
+        "--compression none "
+        "-m {params.min_len} "
+        "> {resources.log_path} 2>&1"
+
+
+rule semibin_multi_bams:
+    input:
+        fasta = "data/semibin_multi_prep/concatenated.fa",
+    output:
+        done = touch("data/semibin_multi_bams/done"),
+    params:
+        short_reads_1  = config["short_reads_1"],
+        short_reads_2  = config["short_reads_2"],
+        long_reads     = config["long_reads"],
+        tmpdir         = f"--tmpdir {config['tmpdir']}" if config.get('tmpdir') else "",
+    threads:
+        config["max_threads"]
+    resources:
+        mem_mb   = lambda wildcards, attempt: min(int(config["max_memory"]) * 1024, 512 * 1024 * attempt),
+        runtime  = lambda wildcards, attempt: 24*60*attempt,
+        log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/semibin_multi_bams", attempt),
+    shell:
+        pixi_run + " -e coverm " + BINNING_SCRIPTS_DIR + "/get_coverage.py "
+        "--long-reads {params.long_reads} "
+        "--short-reads-1 {params.short_reads_1} "
+        "--short-reads-2 {params.short_reads_2} "
+        "--long-read-type {config[long_read_type]} "
+        "--long-read-mapper {config[long_read_mapper]} "
+        "--long-read-mapper-model {config[long_read_mapper_model]} "
+        "--minibwa-params '{config[minibwa_params]}' "
+        "--bwa-params '{config[bwa_params]}' "
+        "--strobealign-params '{config[strobealign_params]}' "
+        "--minimap2-params '{config[minimap2_params]}' "
+        "--rammap-params '{config[rammap_params]}' "
+        "--short-read-mapper {config[short_read_mapper]} "
+        "--input-fasta {input.fasta} "
+        "--bam-cache data/semibin_multi_bams/ "
+        "--working-dir data/semibin_multi_cov/ "
+        "--coverm-output data/semibin_multi_cov/coverm.cov "
+        "--maxbin-output data/semibin_multi_cov/maxbin.cov "
+        "{params.tmpdir} "
+        "--threads {threads} "
+        "--log {resources.log_path} "
+        "&& bash -c 'ls data/semibin_multi_bams/*.bam | " +
+        pixi_run + " -e coverm parallel -j 1 samtools index -@ {threads} {{}} {{}}.bai' "
+        ">> {resources.log_path} 2>&1"
 
 
 rule vamb:
@@ -343,7 +573,7 @@ rule vamb:
         min(config["max_threads"], 24)
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 32*1024*attempt),
-        runtime = lambda wildcards, attempt: 48*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/vamb", attempt),
     output:
         "data/vamb_bins/done"
@@ -379,7 +609,7 @@ rule taxvamb_abundance_tsv:
     threads: 1
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 16*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60*attempt,
+        runtime = lambda wildcards, attempt: 2*60*attempt,
     run:
         # Short-only
         # contigName	contigLen	totalAvgDepth	assembly.fasta/wgsim.1.fq.gz.bam	assembly.fasta/wgsim.1.fq.gz.bam-var
@@ -404,7 +634,7 @@ rule metabuli_taxonomy:
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
         mem_gib = lambda wildcards, attempt: min(int(config["max_memory"]), 128*attempt) * 0.931,
-        runtime = lambda wildcards, attempt: 48*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/metabuli", attempt),
     params:
         metabuli_db = config['metabuli_folder'],
@@ -427,7 +657,7 @@ rule convert_metabuli:
     threads: 1
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 16*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60*attempt,
+        runtime = lambda wildcards, attempt: 2*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/metabuli_convert", attempt),
     params:
         report = "data/metabuli_taxonomy/tax_report.tsv",
@@ -451,7 +681,12 @@ rule taxvamb:
         min(config["max_threads"], 24)
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 32*1024*attempt),
-        runtime = lambda wildcards, attempt: 48*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
+        # Both keys are deliberate: Snakemake's SLURM executor plugin reads
+        # "gpu", snakemake_mqsub on aqua (PBS) reads "gpus". Dropping either
+        # silently schedules GPU rules onto a CPU node, where the CUDA pixi
+        # env fails to activate before any log file is written.
+        gpu = 1 if config["request_gpu"] else 0,
         gpus = 1 if config["request_gpu"] else 0,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/taxvamb", attempt),
     output:
@@ -630,16 +865,24 @@ rule rosella:
 
 rule semibin:
     input:
-        large_contigs_done = "data/done/filter_contigs_by_size.done",
-        fasta = "data/large_contigs.fasta",
-        bams_indexed = ancient("data/binning_bams/done")
+        fasta = lambda wildcards: "data/semibin_multi_prep/concatenated.fa"
+                                  if get_semibin_mode() == "multi"
+                                  else "data/large_contigs.fasta",
+        bams_done = lambda wildcards: ancient("data/semibin_multi_bams/done")
+                                      if get_semibin_mode() == "multi"
+                                      else ancient("data/binning_bams/done"),
+        large_contigs_done = lambda wildcards: []
+                                               if get_semibin_mode() == "multi"
+                                               else "data/done/filter_contigs_by_size.done",
     params:
-        # Can't use premade model with multiple samples, so disregard if provided
-        semibin_model = f"--environment {config['semibin_model']} " if get_num_samples() == 1 else "",
+        # Can't use premade model with multiple samples or in multi mode, so disregard if provided
+        semibin_model = f"--environment {config['semibin_model']} " if get_num_samples() == 1 and get_semibin_mode() == "single" else "",
+        semibin_subcommand = "multi_easy_bin" if get_semibin_mode() == "multi" else "single_easy_bin",
         semibin_sequencing_type = "--sequencing-type=long_read" if config["long_reads"] != "none" else "",
         pixi_env = "semibin-gpu" if config["request_gpu"] else "semibin",
         touch = "" if config["strict"] else "|| touch data/semibin_bins/done",
         really_done = "data/semibin_bins/really_done",
+        bam_dir = "data/semibin_multi_bams" if get_semibin_mode() == "multi" else "data/binning_bams",
     output:
         "data/semibin_bins/done"
     threads:
@@ -647,6 +890,11 @@ rule semibin:
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
         runtime = lambda wildcards, attempt: 24*60 + 48*60*(attempt-1),
+        # Both keys are deliberate: Snakemake's SLURM executor plugin reads
+        # "gpu", snakemake_mqsub on aqua (PBS) reads "gpus". Dropping either
+        # silently schedules GPU rules onto a CPU node, where the CUDA pixi
+        # env fails to activate before any log file is written.
+        gpu = 1 if config["request_gpu"] else 0,
         gpus = 1 if config["request_gpu"] else 0,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/semibin", attempt),
     benchmark:
@@ -656,9 +904,9 @@ rule semibin:
         pixi_run + " -e {params.pixi_env} bash -e -o pipefail -c '"
         "rm -rf data/semibin_bins/; "
         "mkdir -p data/semibin_bins/output_bins/ && "
-        "SemiBin2 single_easy_bin "
+        "SemiBin2 {params.semibin_subcommand} "
         "-i {input.fasta} "
-        "-b data/binning_bams/*.bam "
+        "-b {params.bam_dir}/*.bam "
         "-o data/semibin_bins "
         "{params.semibin_model} "
         "-p {threads} "
@@ -666,6 +914,27 @@ rule semibin:
         "--compression none "
         "{params.semibin_sequencing_type} "
         "> {resources.log_path} 2>&1 "
+        "&& if [ \"{params.semibin_subcommand}\" = \"multi_easy_bin\" ]; then "
+        "bins_found=0; "
+        # Per sample, prefer the reclustered bins; fall back to output_bins ONLY
+        # when a sample has no recluster bins. Globbing both dirs together would
+        # copy the same contigs twice (recluster is the refined superset of
+        # output_bins), handing DAS_Tool overlapping semibin bins.
+        "for sample_dir in data/semibin_bins/samples/*/; do "
+        "[ -d \"$sample_dir\" ] || continue; "
+        "sample=$(basename \"$sample_dir\"); "
+        "bin_dir=\"$sample_dir/output_recluster_bins\"; "
+        "ls \"$bin_dir\"/*.fa >/dev/null 2>&1 || bin_dir=\"$sample_dir/output_bins\"; "
+        "for f in \"$bin_dir\"/*.fa; do "
+        "[ -e \"$f\" ] || continue; bins_found=1; "
+        "cp \"$f\" \"data/semibin_bins/output_bins/${{sample}}_$(basename \"$f\")\"; "
+        "done; "
+        "done; "
+        "if [ \"$bins_found\" -eq 0 ]; then "
+        "echo \"SemiBin2 multi_easy_bin did not produce bins in samples/*/output_recluster_bins or samples/*/output_bins\" >> {resources.log_path}; "
+        "exit 1; "
+        "fi; "
+        "fi "
         "&& touch {output[0]} {params.really_done} {params.touch}'"
 
 
@@ -680,19 +949,80 @@ rule comebin:
         config["max_threads"]
     params:
         pixi_env = "comebin-gpu" if config["request_gpu"] else "comebin",
+        # COMEBin >= 1.1 defaults to --device cuda and refuses to run on a CPU-only PyTorch.
+        device = "cuda" if config["request_gpu"] else "cpu",
         touch = "" if config["strict"] else "|| (mkdir -p data/comebin_bins && touch data/comebin_bins/done)",
         really_done = "data/comebin_bins/really_done",
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
         runtime = lambda wildcards, attempt: 24*60*attempt,
+        # Both keys are deliberate: Snakemake's SLURM executor plugin reads
+        # "gpu", snakemake_mqsub on aqua (PBS) reads "gpus". Dropping either
+        # silently schedules GPU rules onto a CPU node, where the CUDA pixi
+        # env fails to activate before any log file is written.
+        gpu = 1 if config["request_gpu"] else 0,
         gpus = 1 if config["request_gpu"] else 0,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/comebin", attempt),
     benchmark:
         "benchmarks/comebin.benchmark.txt"
     shell:
         "rm -rf data/comebin_bins/; unset CUDA_VISIBLE_DEVICES; " + \
-        pixi_run + " -e {params.pixi_env} run_comebin.sh -a {input.fasta} -p data/binning_bams -t {threads} -o data/comebin_bins > {resources.log_path} 2>&1 "
+        pixi_run + " -e {params.pixi_env} run_comebin.sh -a {input.fasta} -p data/binning_bams -t {threads} -d {params.device} -o data/comebin_bins > {resources.log_path} 2>&1 "
         "&& touch {output[0]} {params.really_done} {params.touch}"
+
+rule metacat:
+    """
+    MetaCAT (BAM-based). Runs by default; opt out via --skip-binners metacat.
+    --swdpgmm-engine is passed explicitly (cpu/gpu) rather than relying on
+    MetaCAT's own "auto" default, which silently GPU-probes unless told otherwise.
+    """
+    input:
+        large_contigs_done = "data/done/filter_contigs_by_size.done",
+        fasta = "data/large_contigs.fasta",
+        bams_indexed = ancient("data/binning_bams/done")
+    output:
+        done = "data/metacat_bins/done"
+    threads:
+        config["max_threads"]
+    params:
+        pixi_env = "metacat-gpu" if config["request_gpu"] else "metacat",
+        swdpgmm_engine = "gpu" if config["request_gpu"] else "cpu",
+        min_contig_size = config["min_contig_size"],
+        min_bin_size = config["min_bin_size"],
+        coverage_options = config.get("metacat_options", {}).get("coverage", ""),
+        seed_options = config.get("metacat_options", {}).get("seed", ""),
+        cluster_options = config.get("metacat_options", {}).get("cluster", ""),
+        # Long reads need --long coverage counting, unless the user already chose a mode.
+        long_flag = "--long" if (
+            config["long_reads"] != "none" and config["short_reads_1"] == "none"
+            and not {"--long", "-l"} & set(config.get("metacat_options", {}).get("coverage", "").split())
+        ) else "",
+        touch = "" if config["strict"] else "|| (mkdir -p data/metacat_bins && touch data/metacat_bins/done)",
+        really_done = "data/metacat_bins/really_done",
+    resources:
+        mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
+        runtime = lambda wildcards, attempt: 24*60*attempt,
+        # Both keys are deliberate: Snakemake's SLURM executor plugin reads
+        # "gpu", snakemake_mqsub on aqua (PBS) reads "gpus". Dropping either
+        # silently schedules GPU rules onto a CPU node, where the CUDA pixi
+        # env fails to activate before any log file is written.
+        gpu = 1 if config["request_gpu"] else 0,
+        gpus = 1 if config["request_gpu"] else 0,
+        log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/metacat", attempt),
+    benchmark:
+        "benchmarks/metacat.benchmark.txt"
+    shell:
+        "rm -rf data/metacat_bins/; mkdir -p data/metacat_bins; unset CUDA_VISIBLE_DEVICES; " + \
+        pixi_run + " -e {params.pixi_env} bash -e -o pipefail -c '"
+        "mkdir -p data/metacat_bins/tmp && "
+        "MetaCAT coverage -b data/binning_bams/*.bam -o data/metacat_bins/metacat.coverage --threads-index {threads} --threads-count {threads} --min-sequence-length {params.min_contig_size} {params.long_flag} {params.coverage_options} && "
+        "MetaCAT seed -f {input.fasta} -o data/metacat_bins/metacat.seed --threads {threads} --temp data/metacat_bins/tmp {params.seed_options} && "
+        "MetaCAT cluster -f {input.fasta} -c data/metacat_bins/metacat.coverage -s data/metacat_bins/metacat.seed -o data/metacat_bins/metacat --threads {threads} --swdpgmm-engine {params.swdpgmm_engine} --min-sequence-length {params.min_contig_size} --min-cluster {params.min_bin_size} {params.cluster_options} && "
+        "rm -rf data/metacat_bins/tmp && "
+        "for f in data/metacat_bins/*.fasta; do [ -e \"$f\" ] || continue; mv \"$f\" \"${{f%.fasta}}.fna\"; done' "
+        "> {resources.log_path} 2>&1 "
+        "&& touch {output[0]} {params.really_done} {params.touch}"
+
 
 rule quickbin:
     input:
@@ -710,7 +1040,7 @@ rule quickbin:
         touch = "" if config["strict"] else "|| (mkdir -p data/quickbin_bins && touch data/quickbin_bins/done)",
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/quickbin", attempt),
     benchmark:
         "benchmarks/quickbin.benchmark.txt"
@@ -848,7 +1178,7 @@ rule refine_rosella:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
-        runtime = lambda wildcards, attempt: 48*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/refine_rosella", attempt),
     shell:
         f'{pixi_run} -e rosella {BINNING_SCRIPTS_DIR}/'+\
@@ -887,7 +1217,7 @@ rule refine_metabat2:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
-        runtime = lambda wildcards, attempt: 48*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/refine_metabat2", attempt),
     benchmark:
         'benchmarks/refine_metabat2.benchmark.txt'
@@ -940,7 +1270,7 @@ rule refine_semibin:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
-        runtime = lambda wildcards, attempt: 48*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/refine_semibin", attempt),
     output:
         touch('data/semibin_refined/done')
@@ -988,21 +1318,7 @@ rule das_tool:
     Runs dasTool on the output of all binning algorithms. If a binner failed to produce bins then their output is ignored
     """
     input:
-        large_contigs_done = "data/done/filter_contigs_by_size.done",
-        fasta = "data/large_contigs.fasta",
-        metabat2_done = [] if "metabat2" in config["skip_binners"] else "data/metabat2_refined/done",
-        concoct_done = [] if "concoct" in config["skip_binners"] else "data/concoct_bins/done",
-        maxbin_done = [] if "maxbin2" in config["skip_binners"] else "data/maxbin2_bins/done",
-        metabat_sspec = [] if "metabat_sspec" in config["skip_binners"] else "data/metabat_bins_sspec/done",
-        metabat_spec = [] if "metabat_spec" in config["skip_binners"] else "data/metabat_bins_spec/done",
-        metabat_ssens = [] if "metabat_ssens" in config["skip_binners"] else "data/metabat_bins_ssens/done",
-        metabat_sense = [] if "metabat_sens" in config["skip_binners"] else "data/metabat_bins_sens/done",
-        rosella_done = [] if "rosella" in config["skip_binners"] else "data/rosella_refined/done",
-        semibin_done = [] if "semibin" in config["skip_binners"] else "data/semibin_refined/done",
-        comebin_done = [] if "comebin" in config["skip_binners"] else "data/comebin_bins/done",
-        quickbin_done = [] if "quickbin" in config["skip_binners"] else "data/quickbin_bins/done",
-        vamb_done = [] if "vamb" in config["skip_binners"] else "data/vamb_bins/done",
-        taxvamb_done = [] if "taxvamb" in config["skip_binners"] else "data/taxvamb_bins/done",
+        unpack(refiner_binner_inputs)
     threads:
         min(config["max_threads"], 10)
     resources:
@@ -1022,16 +1338,58 @@ rule das_tool:
         --log {resources.log_path}
         """
 
-rule checkm_das_tool:
+rule binette:
+    """
+    Alternative to das_tool (--refiner binette): runs Binette on the output of all binning algorithms.
+    Binners that failed to produce bins are ignored. Bins are written to
+    data/binette_bins_pre_refine/final_bins/ and scored by checkm_das_tool like DAS Tool's.
+    """
     input:
-        done = "data/das_tool_bins_pre_refine/done"
-    output:
-        output_file = "data/das_tool_bins_pre_refine/quality_report.tsv"
+        unpack(refiner_binner_inputs)
     params:
         checkm2_db_path = config["checkm2_db_folder"],
-        bin_folder = "data/das_tool_bins_pre_refine/das_tool_DASTool_bins/",
-        extension = "fa",
-        output_folder = "data/das_tool_bins_pre_refine/checkm2_working/",
+        # Completeness gate = the final quality filter. Binette skips the final Rosella refinement, so
+        # nothing can lift a bin over that filter afterwards and a lower gate only scores candidates that
+        # are then dropped (on aale, 40% gave 11 fewer medium-quality bins than 50% and was slower).
+        # Contamination stays at or above the 15% refine_dastool tolerates.
+        min_completeness = int(config["filter_bins_min_completeness"]),
+        max_contamination = int(max(15, config["filter_bins_max_contamination"])),
+        min_bin_size = config["min_bin_size"],
+        max_bin_size = BINETTE_MAX_BIN_LENGTH,
+    threads:
+        min(config["max_threads"], 10)
+    resources:
+        mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
+        runtime = lambda wildcards, attempt: 12*60*attempt,
+        log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/binette", attempt),
+    output:
+        touch("data/binette_bins_pre_refine/done")
+    benchmark:
+        "benchmarks/binette.benchmark.txt"
+    shell:
+        f'{pixi_run} -e binette {BINNING_SCRIPTS_DIR}/'+\
+        """binette.py \
+        --skip-binners {config[skip_binners]} \
+        --fasta {input.fasta} \
+        --checkm2-db {params.checkm2_db_path} \
+        --threads {threads} \
+        --min-completeness {params.min_completeness} \
+        --max-contamination {params.max_contamination} \
+        --min-length {params.min_bin_size} \
+        --max-length {params.max_bin_size} \
+        --log {resources.log_path}
+        """
+
+rule checkm_das_tool:
+    input:
+        done = f"{REFINER_PRE_REFINE_DIR}/done"
+    output:
+        output_file = f"{REFINER_PRE_REFINE_DIR}/quality_report.tsv"
+    params:
+        checkm2_db_path = config["checkm2_db_folder"],
+        bin_folder = REFINER_BINS_DIR,
+        extension = REFINER_BIN_EXTENSION,
+        output_folder = f"{REFINER_PRE_REFINE_DIR}/checkm2_working/",
     threads:
         config["max_threads"]
     resources:
@@ -1053,7 +1411,7 @@ rule checkm_das_tool:
 
 rule refine_dastool:
     input:
-        checkm = 'data/das_tool_bins_pre_refine/quality_report.tsv',
+        checkm = f'{REFINER_PRE_REFINE_DIR}/quality_report.tsv',
         coverage = ancient("data/coverm.cov"),
         large_contigs_done = "data/done/filter_contigs_by_size.done",
         fasta = "data/large_contigs.fasta",
@@ -1062,7 +1420,7 @@ rule refine_dastool:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 128*1024*attempt),
-        runtime = lambda wildcards, attempt: 48*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/refine_dastool", attempt),
     output:
         temporary('bins/quality_report.tsv'),
@@ -1070,16 +1428,16 @@ rule refine_dastool:
     benchmark:
         'benchmarks/refine_dastool.benchmark.txt'
     params:
-        bin_folder = "data/das_tool_bins_pre_refine/das_tool_DASTool_bins/",
-        extension = "fa",
+        bin_folder = REFINER_BINS_DIR,
+        extension = REFINER_BIN_EXTENSION,
         output_folder = "data/refined_bins/",
         min_bin_size = config["min_bin_size"],
-        max_iterations = config["refinery_max_iterations"],
+        max_iterations = config["refinery_max_iterations"] if REFINER_RUNS_ROSELLA_REFINERY else 0,
         max_retries = config["refinery_max_retries"],
         pplacer_threads = lambda wildcards, threads: min(threads, config["pplacer_threads"]),
         max_contamination = 15,
         final_refining = True,
-        bin_prefix = "dastool",
+        bin_prefix = REFINER,
         checkm2_db_path = config["checkm2_db_folder"],
         pixi_run = pixi_run,
         binning_scripts_dir = BINNING_SCRIPTS_DIR,
@@ -1113,7 +1471,7 @@ rule get_abundances:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/coverm_abundances", attempt),
     output:
         "data/coverm_abundances.tsv"
@@ -1125,6 +1483,14 @@ rule get_abundances:
         --short-reads-2 {config[short_reads_2]} \
         --bins-dir {input} \
         --long-read-type {config[long_read_type]} \
+        --long-read-mapper {config[long_read_mapper]} \
+        --long-read-mapper-model {config[long_read_mapper_model]} \
+        --minibwa-params '{config[minibwa_params]}' \
+        --bwa-params '{config[bwa_params]}' \
+        --strobealign-params '{config[strobealign_params]}' \
+        --minimap2-params '{config[minimap2_params]}' \
+        --rammap-params '{config[rammap_params]}' \
+        --short-read-mapper {config[short_read_mapper_aligner]} \
         --threads {threads} \
         --log {resources.log_path}
         """
@@ -1140,7 +1506,7 @@ rule finalise_stats:
     threads: 1
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 16*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60*attempt,
+        runtime = lambda wildcards, attempt: 2*60*attempt,
     script:
         "scripts/finalise_stats.py"
 
@@ -1270,11 +1636,11 @@ rule dereplicate_and_get_abundances_paired:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/coverm_abundances_paired", attempt),
     shell:
         pixi_run + " -e coverm "
-        "coverm genome -t {threads} -d bins/final_bins/ -1 {input.pe_1} -2 {input.pe_2} --min-covered-fraction 0.0 -x fna > bins/coverm_abundances.tsv 2> {resources.log_path}; "
+        "coverm genome -t {threads} -p {config[short_read_mapper_aligner]} -d bins/final_bins/ -1 {input.pe_1} -2 {input.pe_2} --min-covered-fraction 0.0 -x fna > bins/coverm_abundances.tsv 2> {resources.log_path}; "
 
 # Special rule to help out with a buggy output
 rule dereplicate_and_get_abundances_interleaved:
@@ -1289,7 +1655,7 @@ rule dereplicate_and_get_abundances_interleaved:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-        runtime = lambda wildcards, attempt: 24*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 24*60*attempt,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/coverm_abundances_interleaved", attempt),
     shell:
-        pixi_run + " -e coverm coverm genome -t {threads} -d bins/final_bins/ --interleaved {input.pe_1} --min-covered-fraction 0.0 -x fna > bins/coverm_abundances.tsv 2> {resources.log_path}; "
+        pixi_run + " -e coverm coverm genome -t {threads} -p {config[short_read_mapper_aligner]} -d bins/final_bins/ --interleaved {input.pe_1} --min-covered-fraction 0.0 -x fna > bins/coverm_abundances.tsv 2> {resources.log_path}; "

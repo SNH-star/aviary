@@ -8,29 +8,140 @@ import shutil
 import logging
 import tempfile
 
-def clean_short_reads(
-    cat_or_zcat: str,
-    read_path: str,
-    read_pair: str,
-    output_path: str,
-    threads: int,
-    log: str,
-):
-    cat_cmd = f"{cat_or_zcat} {read_path}".split()
-    sed_cmd = f"""sed s/@/@{read_pair}_/""".split()
+# Snakemake runs this script standalone inside the `polishing` pixi env, where
+# aviary is not pip-installed, so the package has to be put on sys.path by path
+# rather than imported as an installed dependency. Matches get_coverage.py /
+# get_abundances.py / fraction_recovered.py.
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
+from aviary import aligner_preset_args
 
+# Rewrites each fastq header to "@<mate>_<id>", where id is the first header
+# token minus any /1 or /2. mate=0 numbers an interleaved file's records 1, 2,
+# 1, 2, ... (on single-end input that just alternates prefixes, harmlessly).
+_RACON_READ_NAME_AWK = (
+    'NR % 4 == 1 { id = substr($1, 2); sub(/\\/[12]$/, "", id); '
+    'print "@" (mate ? mate : (NR % 8 == 1 ? 1 : 2)) "_" id; next } { print }'
+)
+
+
+def prepare_short_reads(reads_and_mates, output_path: str, threads: int, log: str) -> None:
+    """Write short reads for racon with one plain, unique ID per read.
+
+    racon treats every read as single-end and looks reads up by ID, so mates
+    sharing an ID make it pair one mate's overlap with the other's sequence
+    (isovic/racon#68): "unequal lengths in sequence and overlap file", or
+    silently wrong polishing when the mates are the same length. Giving every
+    read a suffix-free ID up front also means every aligner's PAF query names
+    match these IDs exactly, so nothing downstream needs to reconcile them.
+
+    reads_and_mates: (fastq path, mate) pairs -- mate 1 or 2 for an R1/R2
+    file, 0 for an interleaved or single-end file.
+    """
+    if os.path.exists(output_path):
+        return
+    tmp_path = output_path + ".tmp"
+    with open(log, "a") as logf, open(tmp_path, "wb") as out:
+        pigz = Popen(["pigz", "-p", str(threads), "--fast"], stdin=PIPE, stdout=out, stderr=logf)
+        for path, mate in reads_and_mates:
+            logf.write(f"Preparing {path} (mate {mate}) for racon -> {output_path}\n")
+            logf.flush()
+            cat = Popen(["zcat" if path.endswith(".gz") else "cat", path], stdout=PIPE, stderr=logf)
+            awk = Popen(["awk", "-v", f"mate={mate}", _RACON_READ_NAME_AWK],
+                        stdin=cat.stdout, stdout=pigz.stdin, stderr=logf)
+            cat.stdout.close()
+            if awk.wait() != 0 or cat.wait() != 0:
+                raise RuntimeError(f"preparing {path} for racon failed; see {log} for details")
+        pigz.stdin.close()
+        if pigz.wait() != 0:
+            raise RuntimeError(f"compressing {output_path} failed; see {log} for details")
+    os.replace(tmp_path, output_path)
+
+
+# PAF-emitting command per short-read aligner. racon needs PAF, and each
+# aligner spells that differently: minimap2/rammap take a preset with -x,
+# strobealign's -x is a boolean switch, and minibwa needs the "map"
+# subcommand with -f. Keys are the CoverM -p values that --short-read-mapper
+# resolves to (including a --short-read-mapper-model suffix, if one was
+# given), so this stays in step with the coverage side. bwa-mem/bwa-mem2 have
+# no PAF mode at all and are handled separately by bwa_mem_paf_cmd() below.
+def short_read_paf_cmd(mapper: str, reference: str, reads: str, threads: int) -> str:
+    if mapper == "strobealign":
+        return f"strobealign -x -t {threads} {reference} {reads}"
+    for family in ("minimap2", "rammap"):
+        if mapper.startswith(f"{family}-"):
+            # The model half of the CoverM name is not the aligner's own -x
+            # value (e.g. CoverM "lr-hq" is minimap2's "lr:hq"), so it has to be
+            # translated rather than passed through -- see aligner_preset_args.
+            preset = " ".join(aligner_preset_args(mapper.removeprefix(f"{family}-")))
+            preset = f"{preset} " if preset else ""
+            return f"{family} {preset}-t {threads} {reference} {reads}"
+    if mapper == "minibwa":
+        return f"minibwa map -f -x sr -t {threads} {reference} {reads}"
+    raise ValueError(f"No PAF mode known for short-read mapper {mapper!r}")
+
+
+# minibwa's PAF mode for long reads, mirroring short_read_paf_cmd()'s minibwa
+# branch above but with -x lr instead of -x sr. -x belongs to `map`'s own
+# option loop, not a top-level flag -- calling it minimap2-style as
+# `minibwa -x lr ...` fails with "unknown command '-x'". Verified against the
+# installed minibwa 0.6 binary end-to-end: `minibwa map -f -x lr` against
+# test/data/pbsim.fq.gz mapped all 1869 reads to test/data/assembly.fasta,
+# and the resulting PAF fed straight into racon without modification.
+def minibwa_long_read_paf_cmd(reference: str, reads: str, threads: int) -> str:
+    return f"minibwa map -f -x lr -t {threads} {reference} {reads}"
+
+
+def index_reference(mapper: str, reference: str, log: str) -> None:
+    """bwa/bwa-mem2/minibwa require a prebuilt on-disk index before `mem`/`map`
+    can run, unlike strobealign/minimap2/rammap which index inline from the
+    FASTA path in one invocation. Verified against the installed minibwa 0.6
+    binary: `minibwa map -f -x sr <fasta> <reads>` aborts with "failed to load
+    the index. ABORT!" because it treats its first positional argument as an
+    index path, not a FASTA -- `minibwa index <fasta>` must run first, writing
+    `<fasta>.l2b`/`<fasta>.mbw` alongside it, after which the original FASTA
+    path doubles as the index argument to `map` (same convention as bwa). The
+    reference is a fresh FASTA every racon round (see run_polish()), so this
+    runs once per round.
+    """
+    index_bin = {"bwa-mem": "bwa", "bwa-mem2": "bwa-mem2", "minibwa": "minibwa"}[mapper]
+    index_cmd = [index_bin, "index", reference]
     with open(log, "a") as logf:
-        logf.write(f"Shell command: {' '.join(cat_cmd)} | {' '.join(sed_cmd)} > {output_path}\n")
-        logf.write(' '.join(sed_cmd))
-        with open(output_path, 'a') as out:
-            cat = Popen(cat_cmd, stdout=PIPE, stderr=logf)
-            sed = Popen(sed_cmd, stdin=cat.stdout, stdout=out, stderr=logf)
+        print("Running command:", " ".join(index_cmd), file=logf)
+        returncode = run(index_cmd, stdout=logf, stderr=STDOUT).returncode
+        logf.write(f"{index_bin} index return: {returncode}\n")
+        if returncode != 0:
+            raise RuntimeError(
+                f"{index_bin} index failed (exit {returncode}) on {reference}; see {log} for details"
+            )
 
-            sed.wait()
-            cat.wait()
 
-            logf.write(f"cat return: {cat.returncode}\n")
-            logf.write(f"sed return: {sed.returncode}\n")
+def bwa_mem_paf_cmd(
+    mapper: str, reference: str, reads: str, threads: int, output_paf: str, log: str,
+) -> None:
+    """bwa mem / bwa-mem2 mem only emit SAM, unlike every other supported
+    short-read aligner which can be asked for PAF directly. Convert with
+    paftools.js sam2paf, which ships as part of the polishing env's minimap2
+    package, so no extra dependency is needed for the conversion step.
+    """
+    index_reference(mapper, reference, log)
+    mem_bin = "bwa" if mapper == "bwa-mem" else "bwa-mem2"
+    mem_cmd = [mem_bin, "mem", "-t", str(threads), reference, *reads.split()]
+    sam2paf_cmd = ["paftools.js", "sam2paf", "-P", "-"]
+    with open(log, "a") as logf:
+        print("Running command:", " ".join(mem_cmd), "|", " ".join(sam2paf_cmd), file=logf)
+        with open(output_paf, "w") as out:
+            mem = Popen(mem_cmd, stdout=PIPE, stderr=logf)
+            sam2paf = Popen(sam2paf_cmd, stdin=mem.stdout, stdout=out, stderr=logf)
+            sam2paf.wait()
+            mem.wait()
+        logf.write(f"{mem_bin} return: {mem.returncode}\n")
+        logf.write(f"sam2paf return: {sam2paf.returncode}\n")
+        if mem.returncode != 0 or sam2paf.returncode != 0:
+            raise RuntimeError(
+                f"{mem_bin}/sam2paf pipeline failed (mem exit {mem.returncode}, "
+                f"sam2paf exit {sam2paf.returncode}) generating {output_paf}; see {log} for details"
+            )
+
 
 def minimap2_process(
     minimap2_type: str,
@@ -39,12 +150,35 @@ def minimap2_process(
     threads: int,
     output_paf: str,
     log: str,
+    mapper: str = "minimap2",
 ):
-    minimap2_cmd = f"minimap2 -x {minimap2_type} -t {threads} {reference} {reads}".split()
+    # rammap is a minimap2-compatible Rust implementation: same -x presets,
+    # same PAF output, which this script parses directly further down. Only
+    # the binary name differs, so --long-read-mapper selects it here too.
+    #
+    # rammap's default (non-CIGAR) PAF path derives target-start from the raw
+    # seed anchor without clamping to 0, so an alignment landing at the very
+    # start of the target underflows to ~u64::MAX instead of 0 and segfaults
+    # racon downstream. minimap2 never hits this because its equivalent
+    # anchor-extrapolation step (mm_align1 in align.c) always clamps negative
+    # starts to 0, unconditionally. -c forces rammap through its full
+    # base-level alignment path, which computes the same clamped coordinate
+    # minimap2 always does. Confirmed via minimal repro: with -c, the two
+    # previously-wrapped coordinates come back as 0/1 and racon completes.
+    extra_args = ["-c"] if mapper == "rammap" else []
+    minimap2_cmd = [mapper, "-x", minimap2_type, "-t", str(threads), *extra_args, reference, reads]
 
     with open(log, "a") as logf:
+        # Logged so the aligner actually used is recoverable from the run.
+        print("Running command:", " ".join(minimap2_cmd), file=logf)
         with open(output_paf, 'w') as out:
-            Popen(minimap2_cmd, stdout=out, stderr=logf).wait()
+            returncode = Popen(minimap2_cmd, stdout=out, stderr=logf).wait()
+        logf.write(f"{mapper} return: {returncode}\n")
+        if returncode != 0:
+            raise RuntimeError(
+                f"{mapper} failed (exit {returncode}) generating {output_paf}; "
+                f"see {log} for details"
+            )
 
 def run_seqkit(
     reads,
@@ -53,7 +187,7 @@ def run_seqkit(
     threads: int,
     log: str,
 ):
-    seqkit_cmd = f"seqkit -j {threads} grep  --pattern-file {pattern_file} {reads}".split()
+    seqkit_cmd = ["seqkit", "-j", str(threads), "grep", "--pattern-file", pattern_file, reads]
     pigz_cmd = f"pigz -p {threads}".split()
 
     with open(log, "a") as logf:
@@ -80,7 +214,13 @@ def run_racon(
     with open(log, "a") as logf:
         logf.write(' '.join(racon_cmd))
         with open(output_file, 'w') as out:
-            Popen(racon_cmd, stdout=out, stderr=logf).wait()
+            returncode = Popen(racon_cmd, stdout=out, stderr=logf).wait()
+        logf.write(f"\nracon return: {returncode}\n")
+        if returncode != 0:
+            raise RuntimeError(
+                f"racon failed (exit {returncode}) on {reads} against {paf}/{reference}; "
+                f"see {log} for details"
+            )
 
 
 def run_minimap_with_samtools(
@@ -135,6 +275,8 @@ def run_polish(
     coassemble: bool,
     threads: int,
     log: str,
+    long_read_mapper: str = "rammap",
+    short_read_mapper: str = "strobealign",
 ):
     if not reference or not os.path.exists(reference) or os.path.getsize(reference) == 0:
         os.makedirs(os.path.dirname(output_fasta) or ".", exist_ok=True)
@@ -158,49 +300,17 @@ def run_polish(
 
     # Whether contigs are polished with illumina or long read
     if illumina:
+        # Separate R1/R2 files, or one interleaved/single-end file per sample
+        # (short_reads_2 == 'none', e.g. aviary's own QC output). Mates need
+        # unique IDs either way -- see prepare_short_reads().
         if short_reads_2 != 'none':
-
-            # Racon can't handle paired end reads. It treats them as singled-ended. But when you have paired end reads
-            # in separate files they can share the same read name, so we need to alter the read name based on the pair
-            if not os.path.exists("data/short_reads.racon.1.fastq.gz"):
-                for reads1, reads2 in zip(short_reads_1, short_reads_2):
-                    cat_or_zcat1 = "cat"
-                    cat_or_zcat2 = "cat"
-                    if reads1[-3::] == ".gz":
-                        cat_or_zcat1 = "zcat"
-                    if reads2[-3::] == ".gz":
-                        cat_or_zcat2 = "zcat"
-
-                    clean_short_reads(cat_or_zcat1, reads1, 1, "data/short_reads.racon.1.fastq", threads, log)
-                    clean_short_reads(cat_or_zcat2, reads2, 2, "data/short_reads.racon.1.fastq", threads, log)
-                    if not coassemble:
-                        break
-
-                with open(log, "a") as logf:
-                    run(f"pigz -p {threads} --fast data/short_reads.racon.1.fastq".split(), stdout=logf, stderr=STDOUT)
-
-            pe1 = "data/short_reads.racon.1.fastq.gz"
-            reads = [pe1]
+            samples = [((r1, 1), (r2, 2)) for r1, r2 in zip(short_reads_1, short_reads_2)]
         else:
-            if len(short_reads_1) == 1 or not coassemble:
-                pe1 = short_reads_1[0]
-            else:
-                if not os.path.exists("data/short_reads.1.fastq.gz"):
-                    for reads1 in short_reads_1:
-                        cat_or_zcat1 = "cat"
-                        if reads1[-3::] == ".gz":
-                            cat_or_zcat1 = "zcat"
-                        
-                        with open("data/short_reads.1.fastq", 'a') as out:
-                            cat_cmd = f"{cat_or_zcat1} {reads1}".split()
-                            with open(log, "a") as logf:
-                                Popen(cat_cmd, stdout=out, stderr=logf).wait()
-
-                    with open(log, "a") as logf:
-                        run("pigz -p {threads} --fast data/short_reads.1.fastq".split(), stdout=logf, stderr=STDOUT)
-
-                pe1 = "data/short_reads.1.fastq.gz"
-            reads = [pe1]
+            samples = [((r1, 0),) for r1 in short_reads_1]
+        if not coassemble:
+            samples = samples[:1]
+        reads = "data/short_reads.racon.1.fastq.gz"
+        prepare_short_reads([f for sample in samples for f in sample], reads, threads, log)
     else:
         reads = input_fastq
 
@@ -214,11 +324,70 @@ def run_polish(
             # Generate PAF mapping files
             if not os.path.exists(paf): # Check if mapping already exists
                 if illumina:
-                    minimap2_process("sr", reference, ' '.join(reads), threads, paf, log)
+                    if short_read_mapper in ("bwa-mem", "bwa-mem2"):
+                        bwa_mem_paf_cmd(
+                            short_read_mapper, reference, reads, threads, paf, log)
+                    else:
+                        if short_read_mapper == "minibwa":
+                            index_reference(short_read_mapper, reference, log)
+                        cmd = short_read_paf_cmd(
+                            short_read_mapper, reference, reads, threads)
+                        with open(log, "a") as logf:
+                            logf.write(f"Short-read PAF command: {cmd}\n")
+                            logf.flush()
+                            with open(paf, 'w') as out:
+                                returncode = Popen(cmd.split(), stdout=out, stderr=logf).wait()
+                            logf.write(f"{short_read_mapper} return: {returncode}\n")
+                            if returncode != 0:
+                                raise RuntimeError(
+                                    f"{short_read_mapper} failed (exit {returncode}) generating "
+                                    f"{paf}; see {log} for details"
+                                )
                 elif long_read_type in ['ont', 'ont_hq']:
                     sys.exit("ONT reads are not supported for racon polishing")
+                elif long_read_mapper == "minibwa":
+                    # minibwa takes a `map` subcommand rather than minimap2's
+                    # bare `-x <preset>`, so minimap2_process() below cannot be
+                    # reused for it (that would call `minibwa -x map-pb ...`
+                    # and get "unknown command '-x'"). See
+                    # minibwa_long_read_paf_cmd() for the working invocation.
+                    index_reference(long_read_mapper, reference, log)
+                    cmd = minibwa_long_read_paf_cmd(reference, reads, threads)
+                    with open(log, "a") as logf:
+                        logf.write(f"Long-read PAF command: {cmd}\n")
+                        logf.flush()
+                        with open(paf, 'w') as out:
+                            returncode = Popen(cmd.split(), stdout=out, stderr=logf).wait()
+                        logf.write(f"{long_read_mapper} return: {returncode}\n")
+                        if returncode != 0:
+                            raise RuntimeError(
+                                f"{long_read_mapper} failed (exit {returncode}) generating "
+                                f"{paf}; see {log} for details"
+                            )
                 else:
-                    minimap2_process("map-pb", reference, reads, threads, paf, log)
+                    minimap2_process("map-pb", reference, reads, threads, paf, log,
+                                     mapper=long_read_mapper)
+
+            # minibwa's -f PAF output includes an explicit row per unmapped
+            # read (all numeric/ref fields "*"), unlike strobealign/minimap2/
+            # rammap/bwa-mem/bwa-mem2, which omit unmapped reads from PAF
+            # output entirely. Strip those rows here, right after the PAF is
+            # written, so every reader of this file -- both below in this
+            # function and get_high_cov_contigs in assembly.smk, which reads
+            # this same on-disk file directly -- can assume every line is a
+            # real alignment without needing its own "*" guard. A no-op for
+            # every other mapper, since they never emit these rows.
+            filtered_lines = []
+            with open(paf) as f:
+                for line in f:
+                    fields = line.split()[:9]
+                    if len(fields) > 5 and fields[5] == '*':
+                        continue
+                    filtered_lines.append(line)
+            tmp_paf = paf + '.tmp'
+            with open(tmp_paf, 'w') as f:
+                f.writelines(filtered_lines)
+            os.replace(tmp_paf, paf)
 
             cov_dict = {}
             # Populate coverage dictionary,
@@ -257,60 +426,33 @@ def run_polish(
             excluded_reads = set()
             with open(paf) as f, open(os.path.join(output_dir, "filtered.%s.%d.paf" % (output_prefix, rounds)), 'w') as paf_file:
                 for line in f:
-                    fields = line.split('\t')
-                    qname, qlen, qstart, qstop, strand, ref, rlen, rstart, rstop = fields[:9]
-                    qlen, qstart, qstop, rlen, rstart, rstop = map(int, [qlen, qstart, qstop, rlen, rstart, rstop])
-                    # minimap2 -x sr on interleaved PE reads doubles existing /1 /2 suffixes
-                    # (e.g. read/1 -> PAF qname read/1/1). Strip the extra suffix so qnames
-                    # match the original fastq read names for seqkit and racon.
-                    if illumina and (qname.endswith('/1') or qname.endswith('/2')):
-                        norm_qname = qname[:-2]
-                        fields[0] = norm_qname
-                        norm_line = '\t'.join(fields)
-                    else:
-                        norm_qname = qname
-                        norm_line = line
+                    qname, qlen, qstart, qstop, strand, ref, rlen, rstart, rstop = line.split()[:9]
                     if ref in low_cov:
-                        paf_file.write(norm_line)
-                        included_reads.add(norm_qname)
+                        paf_file.write(line)
+                        included_reads.add(qname)
                     elif ref in high_cov:
                         # Down sample reads from high coverage contigs
                         sample_rate = max_cov / cov_dict[ref]
-                        if norm_qname in excluded_reads:
+                        if qname in excluded_reads:
                             pass
-                        elif norm_qname in included_reads:
-                            paf_file.write(norm_line)
+                        elif qname in included_reads:
+                            paf_file.write(line)
                         elif random.random() < sample_rate:
-                            included_reads.add(norm_qname)
-                            paf_file.write(norm_line)
+                            included_reads.add(qname)
+                            paf_file.write(line)
                         else:
-                            excluded_reads.add(norm_qname)
+                            excluded_reads.add(qname)
             with open(os.path.join(output_dir, "reads.%s.%d.lst" % (output_prefix, rounds)), "w") as o:
                 for i in included_reads:
                     o.write(i + '\n')
             logging.info("Retrieving reads...")
-            if not isinstance(reads, str):
-                for read in reads:
-                    pattern_file = f"{output_dir}/reads.{output_prefix}.{rounds}.lst"
-                    output_file = f"{output_dir}/reads.{output_prefix}.{rounds}.fastq.gz"
-                    run_seqkit(
-                        read,
-                        pattern_file,
-                        output_file=output_file,
-                        threads=threads,
-                        log=log,
-                    )
-
-            else:
-                pattern_file = f"{output_dir}/reads.{output_prefix}.{rounds}.lst"
-                output_file = f"{output_dir}/reads.{output_prefix}.{rounds}.fastq.gz"
-                run_seqkit(
-                    reads,
-                    pattern_file,
-                    output_file=output_file,
-                    threads=threads,
-                    log=log,
-                )
+            run_seqkit(
+                reads,
+                f"{output_dir}/reads.{output_prefix}.{rounds}.lst",
+                output_file=f"{output_dir}/reads.{output_prefix}.{rounds}.fastq.gz",
+                threads=threads,
+                log=log,
+            )
 
             with open(log, "a") as logf:
                 logf.write("Performing round %d of racon polishing..." % rounds)
@@ -384,6 +526,11 @@ if __name__ == "__main__":
     parser.add_argument('--output-fasta', help='Output fasta file')
     parser.add_argument('--rounds', type=int, help='Number of polishing rounds')
     parser.add_argument('--long-read-type', help='Long read type')
+    parser.add_argument('--long-read-mapper', default='rammap',
+                        help='Aligner for long reads (rammap or minimap2)')
+    parser.add_argument('--short-read-mapper', default='strobealign',
+                        help='CoverM -p value for short reads; also selects the '
+                             'aligner used for racon PAF generation')
     parser.add_argument('--medaka-model', help='Medaka model')
     parser.add_argument('--illumina', type=lambda x: x.lower() == 'true', nargs='?', const=True, default=False, help='Use illumina reads')
     parser.add_argument('--max-cov', type=int, default=100, help='Maximum coverage')
@@ -410,6 +557,8 @@ if __name__ == "__main__":
         output_fasta=args.output_fasta,
         polishing_rounds=args.rounds,
         long_read_type=args.long_read_type,
+        long_read_mapper=args.long_read_mapper,
+        short_read_mapper=args.short_read_mapper,
         medaka_model=args.medaka_model,
         illumina=args.illumina,
         max_cov=args.max_cov,

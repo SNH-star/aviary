@@ -14,6 +14,8 @@ if LONG_READ_ASSEMBLER == "flye":
     ASSEMBLER_ENV = "flye"
 elif LONG_READ_ASSEMBLER == "myloasm":
     ASSEMBLER_ENV = "myloasm"
+elif LONG_READ_ASSEMBLER == "metamdbg":
+    ASSEMBLER_ENV = "metamdbg"
 else:
     raise Exception("Programming error: unexpected long_read_assembler value.")
 
@@ -127,7 +129,7 @@ if LONG_READ_ASSEMBLER == "flye":
             config["max_threads"]
         resources:
             mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-            runtime = lambda wildcards, attempt: 24*60 + 24*60*attempt,
+            runtime = lambda wildcards, attempt: 35*60 + 24*60*(attempt-1),
         log:
             "logs/flye_assembly.log"
         benchmark:
@@ -142,8 +144,8 @@ if LONG_READ_ASSEMBLER == "flye":
             --threads {threads} \
             --log {log}
             """
-else:
-    # Assembly long reads with myloasm
+elif LONG_READ_ASSEMBLER == "metamdbg":
+    # Assembly long reads with metaMDBG (ONT R10.4+ and HiFi reads only)
     rule long_read_assembly:
         input:
             fastq = "data/long_reads.fastq.gz"
@@ -153,12 +155,85 @@ else:
             info = LONG_ASSEMBLY_INFO,
         params:
             long_read_type = config["long_read_type"],
-            output_dir = LONG_ASSEMBLY_DIR
+            output_dir = LONG_ASSEMBLY_DIR,
         threads:
             config["max_threads"]
         resources:
             mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-            runtime = lambda wildcards, attempt: 24*60 + 24*60*attempt,
+            runtime = lambda wildcards, attempt: 35*60 + 24*60*(attempt-1),
+        log:
+            "logs/metamdbg_assembly.log"
+        benchmark:
+            "benchmarks/metamdbg_assembly.benchmark.txt"
+        shell:
+            f'{pixi_run} -e {ASSEMBLER_ENV} {ASSEMBLY_SCRIPTS_DIR}/'+\
+            """run_metamdbg.py \
+            --long-read-type {params.long_read_type} \
+            --input-fastq {input.fastq} \
+            --output-dir {params.output_dir} \
+            --threads {threads} \
+            --log {log}
+            """
+else:
+    # Count k-mers on disk, decoupled from the assembly step so its scratch space
+    # (needs free disk comparable to the input read size) can be pointed at
+    # --tmpdir independently, and its own RAM budget doesn't inflate the main
+    # assembly job's resource request. Opt-in only: runs when --myloasm-kmc was
+    # requested.
+    KMC_MAYBE = config.get("myloasm_kmc", False)
+    KMC_DB_BASE = f"{LONG_ASSEMBLY_DIR}/kmc_counts"
+
+    rule count_kmers_kmc:
+        input:
+            fastq = "data/long_reads.fastq.gz"
+        output:
+            db_pre = temp(f"{KMC_DB_BASE}.kmc_pre"),
+            db_suf = temp(f"{KMC_DB_BASE}.kmc_suf"),
+        params:
+            db_base = KMC_DB_BASE,
+            tmpdir = f"--tmp-dir {config['tmpdir']}" if config.get('tmpdir') else "",
+            ram_gb = "" if config.get("myloasm_kmc_ram", "none") == "none" else f"--ram-gb {config['myloasm_kmc_ram']}",
+        threads:
+            config["max_threads"]
+        resources:
+            mem_mb = lambda wildcards, attempt: min(
+                int(config["max_memory"])*1024,
+                ((int(config["myloasm_kmc_ram"]) if config.get("myloasm_kmc_ram", "none") != "none" else 12) + 2) * 1024 * attempt),
+            runtime = lambda wildcards, attempt: 6*60*attempt,
+        log:
+            "logs/myloasm_kmc_counting.log"
+        benchmark:
+            "benchmarks/myloasm_kmc_counting.benchmark.txt"
+        shell:
+            f'{pixi_run} -e {ASSEMBLER_ENV} {ASSEMBLY_SCRIPTS_DIR}/'+\
+            """run_myloasm_kmc.py \
+            --input-fastq {input.fastq} \
+            --db-base {params.db_base} \
+            --threads {threads} \
+            {params.tmpdir} \
+            {params.ram_gb} \
+            --log {log}
+            """
+
+    # Assembly long reads with myloasm
+    rule long_read_assembly:
+        input:
+            fastq = "data/long_reads.fastq.gz",
+            kmc_db_pre = f"{KMC_DB_BASE}.kmc_pre" if KMC_MAYBE else [],
+            kmc_db_suf = f"{KMC_DB_BASE}.kmc_suf" if KMC_MAYBE else [],
+        output:
+            fasta = LONG_ASSEMBLY_FASTA,
+            graph = LONG_ASSEMBLY_GRAPH,
+            info = LONG_ASSEMBLY_INFO,
+        params:
+            long_read_type = config["long_read_type"],
+            output_dir = LONG_ASSEMBLY_DIR,
+            kmc_flag = f"--kmc-stranded-db {KMC_DB_BASE}" if KMC_MAYBE else "",
+        threads:
+            config["max_threads"]
+        resources:
+            mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
+            runtime = lambda wildcards, attempt: 35*60 + 24*60*(attempt-1),
         log:
             "logs/myloasm_assembly.log"
         benchmark:
@@ -170,6 +245,7 @@ else:
             --input-fastq {input.fastq} \
             --output-dir {params.output_dir} \
             --threads {threads} \
+            {params.kmc_flag} \
             --log {log}
             """
 
@@ -196,6 +272,11 @@ rule polish_metagenome_flye:
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
         runtime = lambda wildcards, attempt: 24*60*attempt,
+        # Both keys are deliberate: Snakemake's SLURM executor plugin reads
+        # "gpu", snakemake_mqsub on aqua (PBS) reads "gpus". Dropping either
+        # silently schedules GPU rules onto a CPU node, where the CUDA pixi
+        # env fails to activate before any log file is written.
+        gpu = 1 if config["request_gpu"] else 0,
         gpus = 1 if config["request_gpu"] else 0,
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/polish_metagenome_flye", attempt),
     output:
@@ -214,6 +295,8 @@ rule polish_metagenome_flye:
         --output-fasta {output.fasta} \
         --rounds {params.rounds} \
         --long-read-type {config[long_read_type]} \
+        --long-read-mapper {config[long_read_mapper]} \
+        --short-read-mapper {config[short_read_mapper_aligner]} \
         --medaka-model {config[medaka_model]} \
         --illumina {params.illumina} \
         --max-cov {params.maxcov} \
@@ -314,6 +397,8 @@ rule polish_meta_racon_ill:
         --output-fasta {output.fasta} \
         --rounds {params.rounds} \
         --long-read-type {config[long_read_type]} \
+        --long-read-mapper {config[long_read_mapper]} \
+        --short-read-mapper {config[short_read_mapper_aligner]} \
         --medaka-model {config[medaka_model]} \
         --illumina {params.illumina} \
         --max-cov {params.maxcov} \
@@ -506,11 +591,14 @@ rule spades_assembly:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 256*1024*attempt),
-        runtime = lambda wildcards, attempt: 72*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 35*60 + 24*60*(attempt-1),
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/spades_assembly", attempt),
     params:
         max_memory = config["max_memory"],
-        long_read_type = config["long_read_type"],
+        # spades_assembly.py's --long-read-type only accepts spades.py's own
+        # ont/ont_hq/pacbio/pacbio_hifi vocabulary, narrower than aviary's
+        # --longread-type -- see LONG_READ_TYPE_TO_SPADES in aviary/__init__.py.
+        long_read_type = config["long_read_type_spades"],
         kmer_sizes = " ".join(config["kmer_sizes"]),
         tmpdir = f"--tmp-dir {config['tmpdir']}" if 'tmpdir' in config and config['tmpdir'] else "",
     benchmark:
@@ -557,7 +645,7 @@ rule assemble_short_reads:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-        runtime = lambda wildcards, attempt: 72*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 35*60 + 24*60*(attempt-1),
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/assemble_short_reads", attempt),
     benchmark:
         "benchmarks/short_read_assembly_short.benchmark.txt"
@@ -616,7 +704,7 @@ rule spades_assembly_coverage:
         "benchmarks/spades_assembly_coverage.benchmark.txt"
     shell:
         pixi_run + \
-        " -e coverm {params.tmpdir} coverm contig -m metabat -t {threads} -r {input.fasta} --interleaved {input.fastq} --bam-file-cache-directory data/cached_bams/ > {output.assembly_cov} 2> {resources.log_path};"
+        " -e coverm {params.tmpdir} coverm contig -m metabat -p {config[short_read_mapper_aligner]} -t {threads} -r {input.fasta} --interleaved {input.fastq} --bam-file-cache-directory data/cached_bams/ > {output.assembly_cov} 2> {resources.log_path};"
         "mv data/cached_bams/*.bam {output.bam} && " + \
         pixi_run +\
         " -e coverm samtools index -@ {threads} {output.bam} 2>> {resources.log_path}"
@@ -729,7 +817,7 @@ rule assemble_pools:
         config["max_threads"]
     resources:
         mem_mb = lambda wildcards, attempt: min(int(config["max_memory"])*1024, 512*1024*attempt),
-        runtime = lambda wildcards, attempt: 72*60 + 24*60*attempt,
+        runtime = lambda wildcards, attempt: 35*60 + 24*60*(attempt-1),
         log_path = lambda wildcards, attempt: setup_log(f"{logs_dir}/assemble_pools", attempt),
     output:
         fasta = "data/unicycler_combined.fa"

@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 # singlem_scanner.py writes this file after running singlem condense.
 # This is the correct input for the phylo tree — NOT the raw OTU table.
 SINGLEM_PROFILE_FILENAME  = "singlem_profile.tsv"
-GTDBTK_NEWICK_SUBPATH    = Path("data") / "gtdbtk" / "classify" / "gtdbtk.bac120.classify.tree.6.tree"
+GTDBTK_NEWICK_SUBPATH    = Path("data") / "gtdbtk" / "classify" / "gtdbtk.bac120.classify.tree"
 GTDBTK_SUMMARY_SUBPATH   = Path("data") / "gtdbtk" / "classify" / "gtdbtk.bac120.summary.tsv"
 
 # GFA stats cache: (path_str, mtime, version) -> result dict

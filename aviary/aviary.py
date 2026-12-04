@@ -20,7 +20,7 @@
 import aviary.config.config as Config
 from aviary.modules.processor import Processor
 from aviary.modules.common import pixi_run
-from .__init__ import __version__, MEDAKA_MODELS, LONG_READ_TYPES, LONG_READ_ASSEMBLERS, COVERAGE_JOB_STRATEGIES, COVERAGE_JOB_CUTOFF
+from .__init__ import __version__, MEDAKA_MODELS, LONG_READ_TYPES, LONG_READ_ASSEMBLERS, LONG_READ_MAPPERS, SHORT_READ_MAPPERS, COVERAGE_JOB_STRATEGIES, COVERAGE_JOB_CUTOFF, REFINERS, REFINER_ALIASES
 __author__ = "Rhys Newell"
 __copyright__ = "Copyright 2022"
 __credits__ = ["Rhys Newell"]
@@ -175,7 +175,7 @@ def main():
 
     performance_group.add_argument(
         '-p', '--pplacer-threads', '--pplacer_threads',
-        help='The number of threads given to pplacer, values above `--max-threads` will be scaled to equal `--max-threads`',
+        help='Threads for pplacer. No longer used by GTDB-Tk, which places genomes with all of the job\'s threads. Values above `--max-threads` are scaled to equal it',
         dest='pplacer_threads',
         default=8,
     )
@@ -189,9 +189,10 @@ def main():
 
     performance_group.add_argument(
         '-m', '--max-memory', '--max_memory',
-        help='Maximum memory for available usage in Gigabytes',
+        help='Maximum memory for available usage in Gigabytes. GTDB-Tk\'s tree placement is limited to this \n'
+             'value when given, and to 64 otherwise. [default: 250]',
         dest='max_memory',
-        default=250,
+        default=None,
     )
 
     misc_group.add_argument(
@@ -504,6 +505,91 @@ def main():
 
     ####################################################################
 
+    short_read_group.add_argument(
+        '--short-read-mapper', '--short_read_mapper',
+        help='Aligner used for short-read coverage. CoverM defaults to\n'
+             'strobealign from v0.7.0. minimap2 uses the -x sr preset,\n'
+             'rammap is a minimap2-compatible Rust implementation, minibwa\n'
+             'is a lightweight bwa, and bwa-mem/bwa-mem2 are the reference\n'
+             'BWA implementations. strobealign-aemb uses strobealign\'s fast\n'
+             'direct abundance estimator (CoverM -m strobealign-aemb) instead\n'
+             'of a normal alignment for per-contig binning coverage -- it is\n'
+             'faster but less precise, is only used for that coverage step\n'
+             '(per-genome abundance always falls back to plain strobealign,\n'
+             'since CoverM cannot run it there), and cannot be combined with\n'
+             'a --short-read-mapper-model. Erroring if given without short\n'
+             'reads to map is deliberate. [default: strobealign]',
+        dest='short_read_mapper',
+        # Defaults to None, not the mapper name, so that processor.py can tell
+        # "the user chose this" from "nobody said anything" and reject a mapper
+        # selected without the reads it would map. Resolved to
+        # DEFAULT_SHORT_READ_MAPPER there.
+        default=None,
+        choices=SHORT_READ_MAPPERS,
+    )
+
+    short_read_group.add_argument(
+        '--short-read-mapper-model', '--short_read_mapper_model',
+        help='Preset/model to use with --short-read-mapper, for mappers that\n'
+             'support one (currently minimap2 and rammap; e.g. "sr",\n'
+             '"no-preset"). Omit to use the mapper\'s default short-read\n'
+             'preset. Not valid for strobealign, minibwa, bwa-mem, bwa-mem2\n'
+             'or strobealign-aemb, which have no selectable model.',
+        dest='short_read_mapper_model',
+        default=None,
+    )
+
+    short_read_group.add_argument(
+        '--minibwa-params', '--minibwa_params',
+        help='Extra raw parameters passed through to minibwa via CoverM\'s\n'
+             '--minibwa-params. Used when --short-read-mapper or\n'
+             '--long-read-mapper is minibwa. minibwa has no long-read preset\n'
+             'of its own (unlike --long-read-mapper minimap2/rammap, which\n'
+             'derive their -x preset automatically from --long-read-type) --\n'
+             'give "-x lr" here to align long reads with it explicitly.\n'
+             'Without it, minibwa falls back to its own default adaptive\n'
+             'per-read mode rather than an explicit long-read preset.',
+        dest='minibwa_params',
+        default=None,
+    )
+
+    short_read_group.add_argument(
+        '--bwa-params', '--bwa_params',
+        help='Extra raw parameters passed through to bwa/bwa-mem2 via\n'
+             'CoverM\'s --bwa-params. Used when --short-read-mapper is\n'
+             'bwa-mem or bwa-mem2.',
+        dest='bwa_params',
+        default=None,
+    )
+
+    short_read_group.add_argument(
+        '--strobealign-params', '--strobealign_params',
+        help='Extra raw parameters passed through to strobealign via\n'
+             'CoverM\'s --strobealign-params. Used when --short-read-mapper\n'
+             'is strobealign. Not valid for strobealign-aemb, which does not\n'
+             'accept it.',
+        dest='strobealign_params',
+        default=None,
+    )
+
+    short_read_group.add_argument(
+        '--minimap2-params', '--minimap2_params',
+        help='Extra raw parameters passed through to minimap2 via CoverM\'s\n'
+             '--minimap2-params. Used when --short-read-mapper or\n'
+             '--long-read-mapper is minimap2.',
+        dest='minimap2_params',
+        default=None,
+    )
+
+    short_read_group.add_argument(
+        '--rammap-params', '--rammap_params',
+        help='Extra raw parameters passed through to rammap via CoverM\'s\n'
+             '--rammap-params. Used when --short-read-mapper or\n'
+             '--long-read-mapper is rammap.',
+        dest='rammap_params',
+        default=None,
+    )
+
     long_read_group = argparse.ArgumentParser(formatter_class=CustomHelpFormatter,
                                               add_help=False)
     long_read_input = long_read_group.add_argument_group(title='Input options (long reads)')
@@ -519,20 +605,78 @@ def main():
     long_read_input.add_argument(
         '-z', '--longread-type', '--longread_type', '--long_read_type', '--long-read-type',
         help='Sequencing platform and technology for the longreads. \n'
-             '"rs" for PacBio RSII, "sq" for PacBio Sequel, "ccs" for PacBio CCS, "hifi" for PacBio HiFi \n'
-             'reads, "ont" for Oxford Nanopore and "ont_hq" for Oxford Nanopore high quality reads (Guppy5+ or Q20) \n',
+             '"rs" for PacBio RSII, "sq" for PacBio Sequel [LEGACY: older CLR \n'
+             'chemistry, mapped with the map-pb preset], "ccs" for PacBio CCS \n'
+             '(mapped with the modern map-hifi preset -- CCS reads are HiFi \n'
+             'reads by current PacBio terminology), "hifi" for PacBio HiFi \n'
+             'reads (map-hifi), "ont" for Oxford Nanopore (mapped with the \n'
+             'modern lr:hq preset, recommended by ONT for chemistry v14 reads \n'
+             'at ~99%% accuracy -- use --long-read-mapper-model ont for the \n'
+             'legacy, noisier map-ont preset instead) and "ont_hq" for Oxford \n'
+             'Nanopore high quality reads (Guppy5+ or Q20; also lr:hq) \n',
         dest='longread_type',
         default="ont",
         choices=LONG_READ_TYPES,
     )
 
+    long_read_group.add_argument(
+        '--long-read-mapper', '--long_read_mapper', '--longread-mapper',
+        help='Aligner used for long reads, both for coverage and for racon\n'
+             'polishing. rammap is a minimap2-compatible Rust implementation;\n'
+             'set to minimap2 to retain the previous behaviour. The -x preset\n'
+             'is chosen from --long-read-type either way (override with\n'
+             '--long-read-mapper-model). minibwa has no long-read preset of\n'
+             'its own; use --minibwa-params to control it directly (e.g.\n'
+             '"-x lr"); it cannot be used for runs that racon-polish, which is\n'
+             'rejected up front. [default: rammap]',
+        dest='long_read_mapper',
+        # None rather than 'rammap' for the same reason as --short-read-mapper.
+        default=None,
+        choices=LONG_READ_MAPPERS,
+    )
+
+    long_read_group.add_argument(
+        '--long-read-mapper-model', '--long_read_mapper_model',
+        help='Preset/model to use with --long-read-mapper (rammap or\n'
+             'minimap2 only). Omit to derive the preset from --long-read-type.\n'
+             'Valid values:\n'
+             '  lr-hq       accurate long reads (<1%% error), e.g. modern ONT\n'
+             '              chemistry v14 -- the --longread-type ont/ont_hq default\n'
+             '  hifi        PacBio HiFi -- the --longread-type ccs/hifi default\n'
+             '  ont         [LEGACY: Deprecated for lr-hq] noisy ONT, ~10%% error\n'
+             '  pb          [LEGACY: Deprecated for hifi] older PacBio CLR\n'
+             '  sr          short reads\n'
+             '  no-preset   run the aligner with no -x preset at all',
+        dest='long_read_mapper_model',
+        default=None,
+    )
+
     medaka_default = "r941_min_hac_g507"
     long_read_group.add_argument(
         '--long-read-assembler', '--long_read_assembler', '--longread-assembler',
-        help='Long-read assembler to use. Defaults to myloasm; set to flye to retain the previous behaviour.',
+        help='Long-read assembler to use. Defaults to myloasm; set to flye to retain the previous behaviour, '
+             'or to metamdbg.',
         dest='long_read_assembler',
         default='myloasm',
         choices=LONG_READ_ASSEMBLERS,
+    )
+
+    long_read_group.add_argument(
+        '--myloasm-kmc', '--myloasm_kmc', '--kmc',
+        help='Count k-mers on disk with myloasm-kmc-v1 instead of in memory. '
+             'Lowers RAM on complex metagenomes at the cost of disk I/O; '
+             'results are otherwise identical. myloasm only.',
+        dest='myloasm_kmc',
+        action='store_true',
+        default=False,
+    )
+
+    long_read_group.add_argument(
+        '--myloasm-kmc-ram', '--myloasm_kmc_ram', '--kmc-ram',
+        help='Memory budget in GB for --myloasm-kmc [default: myloasm\'s own, 12].',
+        dest='myloasm_kmc_ram',
+        type=int,
+        default=None,
     )
 
     long_read_group.add_argument(
@@ -633,7 +777,8 @@ def main():
 
     binning_options.add_argument(
         '--coverage-samples-per-job', '--coverage_samples_per_job',
-        help='',
+        help='Maximum number of samples to calculate coverage for in each job when coverage calculation is split.\n'
+             'Has no effect unless coverage is being split, see `--coverage-job-strategy`.',
         dest='coverage_samples_per_job',
         type=int,
         default=5,
@@ -645,6 +790,33 @@ def main():
              'human_gut, dog_gut, ocean, soil, cat_gut, human_oral, mouse_gut, pig_gut, built_environment, wastewater, global',
         dest='semibin_model',
         default='global'
+    )
+
+    binning_options.add_argument(
+        '--semibin-mode', '--semibin_mode',
+        help='SemiBin2 binning mode. "single" (default) runs single_easy_bin on one assembly. '
+             '"multi" runs multi_easy_bin to co-bin several assemblies together, letting SemiBin2 '
+             'learn across samples; provide the assemblies as multiple --assembly files. Contig names '
+             'that collide across assemblies (e.g. NODE_1 in each) are kept distinct internally by a '
+             'per-sample prefix, so identically-named contigs from different samples are handled '
+             'correctly. Multi mode ignores --semibin-model, as pre-trained environments are not '
+             'supported for multi-sample binning.',
+        dest='semibin_mode',
+        choices=['single', 'multi'],
+        default='single'
+    )
+
+    binning_options.add_argument(
+        '--refiner',
+        help='Bin refiner that combines the output of all binners into one set of bins, before the final '
+             'Rosella refinement pass. Only one refiner runs. \n'
+             'dastool (or das_tool): DAS Tool (default) \n'
+             'binette: Binette (scores bins with CheckM2). Skips the Rosella refinement, since Binette \n'
+             'already excludes bins above the contamination limit \n',
+        dest='refiner',
+        default='dastool',
+        type=lambda value: REFINER_ALIASES.get(value.lower(), value.lower()),
+        choices=REFINERS,
     )
 
     binning_options.add_argument(
@@ -664,25 +836,57 @@ def main():
     )
 
     binning_options.add_argument(
+        '--method',
+        help='Preset that chooses the binners by how much effort to spend. The refiner is chosen separately. \n'
+             'quick: quickbin, metabat2, metabat_sspec, vamb and metacat \n'
+             'normal: quick plus maxbin2 and semibin \n'
+             'exhaustive: normal plus rosella and scgbinner \n'
+             'With --request-gpu the same binners run, and those with a GPU version use it \n'
+             '(semibin, metacat, scgbinner); the rest stay on CPU. \n'
+             '--extra-binners and --skip-binners adjust the preset. \n',
+        dest='method',
+        default=None,
+        choices=['quick', 'normal', 'exhaustive'],
+    )
+
+    binning_options.add_argument(
         '--extra-binners', '--extra_binners', '--extra-binner', '--extra_binner',
         help='Optional list of extra binning algorithms to run. Can be any combination of: \n'
-             'maxbin, maxbin2, concoct, comebin, taxvamb, quickbin \n'
+             'maxbin, maxbin2, concoct, comebin, taxvamb, quickbin, scgbinner \n'
+             'Binners that run by default (rosella, semibin, metabat, metabat1, metabat2, vamb, metacat) can also be \n'
+             'named, to add them back to a --method preset \n'
              'These binners are skipped by default as they can have long runtimes \n'
              'N.B. specifying "maxbin" and "maxbin2" are equivalent \n'
-             'N.B. specifying "taxvamb" will also run metabuli for contig taxonomic assignment \n',
+             'N.B. specifying "taxvamb" will also run metabuli for contig taxonomic assignment \n'
+             'N.B. scgbinner needs the binning BAM files, so it is skipped with strobealign-aemb \n'
+             'N.B. scgbinner uses a GPU environment when --request-gpu is given \n',
         dest='extra_binners',
         nargs='*',
-        choices=["maxbin", "maxbin2", "concoct", "comebin", "taxvamb", "quickbin"]
+        choices=["maxbin", "maxbin2", "concoct", "comebin", "taxvamb", "quickbin", "scgbinner",
+                 "rosella", "semibin", "metabat", "metabat1", "metabat2", "vamb", "metacat"]
     )
+
+    for stage in ("coverage", "seed", "cluster"):
+        binning_options.add_argument(
+            f"--metacat-{stage}-params", default="",
+            help=f"Quoted MetaCAT {stage} options, passed to MetaCAT as given "
+                 "(see docs/usage/recover.md). MetaCAT runs by default; "
+                 "giving these with --skip-binners metacat is an error. "
+                 "Input/output paths, threads, GPU selection and FASTA output are managed by Aviary.",
+        )
 
     binning_options.add_argument(
         '--skip-binners', '--skip_binners', '--skip_binner', '--skip-binner',
         help='Optional list of binning algorithms to skip. Can be any combination of: \n'
-             'rosella, semibin, metabat1, metabat2, metabat, vamb, quickbin \n'
-             'N.B. specifying "metabat" will skip both MetaBAT1 and MetaBAT2. \n',
+             'rosella, semibin, metabat1, metabat2, metabat, vamb, quickbin, metacat, \n'
+             'maxbin2, concoct, comebin, taxvamb, scgbinner \n'
+             'N.B. specifying "metabat" will skip both MetaBAT1 and MetaBAT2. \n'
+             'N.B. "metacat" runs its GPU-accelerated clustering mode automatically \n'
+             'when aviary is run with GPU support requested \n',
         dest='skip_binners',
         nargs='*',
-        choices=["rosella", "semibin", "metabat1", "metabat2", "metabat", "vamb", "quickbin"]
+        choices=["rosella", "semibin", "metabat1", "metabat2", "metabat", "vamb", "quickbin", "metacat",
+                 "maxbin2", "concoct", "comebin", "taxvamb", "scgbinner"]
     )
 
     binning_options.add_argument(
@@ -796,23 +1000,24 @@ def main():
 
     cluster_group.add_argument(
         '--ani',
-        help='Overall ANI level to dereplicate at with FastANI.',
+        help='Overall ANI level to dereplicate at with skani.',
         dest='ani',
         default=97
     )
 
     cluster_group.add_argument(
         '--precluster-ani', '--precluster_ani',
-        help='Require at least this dashing-derived ANI for preclustering and to avoid FastANI on distant lineages within preclusters.',
+        help='Require at least this ANI (from the --precluster-method sketch) for preclustering and to avoid skani on distant lineages within preclusters.',
         dest='precluster_ani',
         default=95
     )
 
     cluster_group.add_argument(
         '--precluster-method', '--precluster_method',
-        help="method of calculating rough ANI for dereplication. 'dashing' for HyperLogLog, 'finch' for finch MinHash.",
+        help="method of calculating rough ANI for dereplication. 'skani' for Skani, 'finch' for finch MinHash.",
         dest='precluster_method',
-        default='dashing'
+        choices=['skani', 'finch'],
+        default='skani'
     )
 
     cluster_group.add_argument(
@@ -827,16 +1032,6 @@ def main():
         help="Ignore genomes with more contamination than this percentage.",
         dest='max_contamination',
         default='none'
-    )
-
-    cluster_group.add_argument(
-        '--use-checkm2-scores', '--use_checkm2_scores',
-        help="Use CheckM2 completeness and contamination scores (if available) to perform Galah dereplication",
-        type=str2bool,
-        nargs='?',
-        const=True,
-        dest='use_checkm2_scores',
-        default=False
     )
 
     cluster_group.add_argument(
@@ -989,9 +1184,10 @@ def main():
     recover_input_group = recover_options.add_argument_group(title='Input options')
     recover_input_group.add_argument(
         '-a', '--assembly',
-        help='Optional FASTA file containing scaffolded contigs of the metagenome assembly',
+        help='One or more FASTA files containing scaffolded contigs of metagenome assemblies. '
+             'Provide multiple assemblies for SemiBin2 multi-sample binning (requires --semibin-mode multi).',
         dest="assembly",
-        nargs=1,
+        nargs='+',
         required=False,
     )
 
@@ -1038,8 +1234,8 @@ def main():
 
     cluster_options.add_argument(
         '-i', '--input-runs', '--input_runs',
-        help='The paths to the previous finished runs of Aviary. Must contain the bins/checkm.out and bins/final_bins'
-             'outputs',
+        help='The paths to the previous finished runs of Aviary (v0.13 or later). Each must contain '
+             'bins/bin_info.tsv and bins/final_bins/*.fna',
         dest='previous_runs',
         nargs='*',
         required=True,
@@ -1104,9 +1300,10 @@ def main():
     complete_input_group = complete_options.add_argument_group(title='Input options')
     complete_input_group.add_argument(
         '-a', '--assembly',
-        help='Optional FASTA file containing scaffolded contigs of the metagenome assembly',
+        help='One or more FASTA files containing scaffolded contigs of metagenome assemblies. '
+             'Provide multiple assemblies for SemiBin2 multi-sample binning (requires --semibin-mode multi).',
         dest="assembly",
-        nargs=1,
+        nargs='+',
         required=False,
     )
 
@@ -1319,16 +1516,18 @@ def main():
 
 def manage_env_vars(args):
     try:
-        if args.gtdb_path is None:
-            args.gtdb_path = Config.get_software_db_path('GTDBTK_DATA_PATH', '--gtdb-path')
-        if args.eggnog_db_path is None:
-            args.eggnog_db_path = Config.get_software_db_path('EGGNOG_DATA_DIR', '--eggnog-db-path')
+        binning_only = getattr(args, 'binning_only', False)
         if args.checkm2_db_path is None:
             args.checkm2_db_path = Config.get_software_db_path('CHECKM2DB', '--checkm2-db-path')
-        if args.singlem_metapackage_path is None:
-            args.singlem_db_path = Config.get_software_db_path('SINGLEM_METAPACKAGE_PATH', '--singlem-metapackage-path')
-        if args.metabuli_db_path is None:
-            args.metabuli_db_path = Config.get_software_db_path('METABULI_DB_PATH', '--metabuli-db-path')
+        if not binning_only:
+            if args.gtdb_path is None:
+                args.gtdb_path = Config.get_software_db_path('GTDBTK_DATA_PATH', '--gtdb-path')
+            if args.eggnog_db_path is None:
+                args.eggnog_db_path = Config.get_software_db_path('EGGNOG_DATA_DIR', '--eggnog-db-path')
+            if args.singlem_metapackage_path is None:
+                args.singlem_db_path = Config.get_software_db_path('SINGLEM_METAPACKAGE_PATH', '--singlem-metapackage-path')
+            if args.metabuli_db_path is None:
+                args.metabuli_db_path = Config.get_software_db_path('METABULI_DB_PATH', '--metabuli-db-path')
     except AttributeError:
         pass
 
