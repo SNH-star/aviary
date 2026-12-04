@@ -318,7 +318,7 @@ coverm = ">=0.8"
 rammap = ">=1.1"
 minibwa = ">=0.6"
 bwa-mem2 = ">=2.2"
-galah = ">=0.3"
+galah = ">=0.8"
 chopper = ">=0.6"
 pigz = "*"
 parallel = "*"
@@ -447,7 +447,7 @@ parallel = "*"
 [feature.gtdbtk.dependencies]
 # When updating GTDB-Tk, please also update admin/set_env_vars.sh accordingly.
 # and configure?
-gtdbtk = ">=2.7.2" # Required given R232 data is used, and
+gtdbtk = ">=2.9.0" # Aviary passes --gplace_max_memory, new in 2.9.0
 # numpy = "==2.2.6" # Required because of https://github.com/Ecogenomics/GTDBTk/issues/641
 fastani = "*"
 

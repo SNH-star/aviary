@@ -1852,12 +1852,12 @@ environments:
       linux-64:
       - conda: https://conda.anaconda.org/bioconda/linux-64/fastani-1.34-hb66fcc3_7.tar.bz2
       - conda: https://conda.anaconda.org/bioconda/linux-64/fasttree-2.2.0-h7b50bb2_1.conda
+      - conda: https://conda.anaconda.org/bioconda/linux-64/gtdb-gplace-0.1.2-py313hd978853_0.conda
       - conda: https://conda.anaconda.org/bioconda/linux-64/hmmer-3.4-h503566f_3.tar.bz2
-      - conda: https://conda.anaconda.org/bioconda/linux-64/pplacer-1.1.alpha19-h9ee0642_2.tar.bz2
       - conda: https://conda.anaconda.org/bioconda/linux-64/prodigal-2.6.3-h577a1d6_11.tar.bz2
       - conda: https://conda.anaconda.org/bioconda/linux-64/skani-0.4.0-hec9b1f2_0.conda
-      - conda: https://conda.anaconda.org/bioconda/noarch/dendropy-5.1.3-pyhdfd78af_0.conda
-      - conda: https://conda.anaconda.org/bioconda/noarch/gtdbtk-2.8.0-pyhdfd78af_0.conda
+      - conda: https://conda.anaconda.org/bioconda/noarch/dendropy-4.6.1-pyhdfd78af_0.tar.bz2
+      - conda: https://conda.anaconda.org/bioconda/noarch/gtdbtk-2.9.0-pyhdfd78af_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/bzip2-1.0.8-hda65f42_10.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/gsl-2.8-h3cd6761_2.conda
@@ -1893,10 +1893,8 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/zlib-1.3.2-h25fd6f3_3.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/zstd-1.5.7-hb78ec9c_7.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
-      - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-1.10.22-pyh3cfb1c2_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/python_abi-3.13-9_cp313.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/tqdm-4.70.1-pyhfa0c392_0.conda
-      - conda: https://conda.anaconda.org/conda-forge/noarch/typing_extensions-4.16.0-pyhcf101f3_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda
   maxbin2:
     channels:
@@ -7131,6 +7129,15 @@ packages:
   license: BSD
   size: 44284914
   timestamp: 1734212705228
+- conda: https://conda.anaconda.org/bioconda/noarch/dendropy-4.6.1-pyhdfd78af_0.tar.bz2
+  sha256: 45cced9732f61619a8d48efa02cdbdbc545fc438ced693009bf6e395380466e0
+  md5: e6f709c0a6e678d1a7566c8e1828a199
+  depends:
+  - python >=3.7
+  license: BSD-3-Clause
+  license_family: BSD
+  size: 332377
+  timestamp: 1686977781773
 - conda: https://conda.anaconda.org/bioconda/noarch/dendropy-5.1.3-pyhdfd78af_0.conda
   sha256: 8367ca4ea3d9c2c80ddb749127ad068ff88f5a0c73d8cdd415b9329b1f2668df
   md5: e2953db1d81aff1db04746009c5a49ae
@@ -7225,26 +7232,24 @@ packages:
   - pkg:pypi/graftm?source=hash-mapping
   size: 172543
   timestamp: 1721107076340
-- conda: https://conda.anaconda.org/bioconda/noarch/gtdbtk-2.8.0-pyhdfd78af_0.conda
-  sha256: d04a24e3381c3caf44d36c16afb54c4267dafc331bb94c56012b91200503f95d
-  md5: d18227fe9ca00b619e2652d5b14b8eb5
+- conda: https://conda.anaconda.org/bioconda/noarch/gtdbtk-2.9.0-pyhdfd78af_0.conda
+  sha256: 05bbabaf4474cae0a579a40bb0cbc7ffcfed22295bda912c77ba031be22b2ff3
+  md5: 3d9ad6dd821140e08758fe1043ec6bef
   depends:
-  - dendropy >=4.1.0
-  - fastani >=1.32
+  - dendropy >=4.6,<5
   - fasttree >=2.1.9
+  - gtdb-gplace >=0.1.1
   - hmmer 3.*
-  - numpy >=1.9.0
-  - pplacer 1.1.alpha19.*
+  - numpy >=1.26
   - prodigal >=2.6.2
-  - pydantic >=1.9.2,<2
-  - python >=3.6,<3.14
+  - python >=3.12,<3.14
   - skani >=0.3.0
-  - tqdm >=4.35.0
+  - tqdm >=4.67.0
   - wget
   license: GPL-3.0-or-later
   license_family: GPL3
-  size: 1498116
-  timestamp: 1791877175962
+  size: 1465347
+  timestamp: 1796304315112
 - conda: https://conda.anaconda.org/bioconda/noarch/krona-2.8.1-pl5321hdfd78af_1.tar.bz2
   sha256: 3e097be66237d44803bb7871029b6961469d1d3887983119fb865b30f7f3b358
   md5: cbffcf9493a67fe1869cd81a50441616
@@ -22558,17 +22563,6 @@ packages:
   run_exports: {}
   size: 68212
   timestamp: 1792687210543
-- conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-1.10.22-pyh3cfb1c2_0.conda
-  sha256: 8660b2660ed19ac7aea35cce1bb62be4e56fa41cc41018fefd27d8f53f536943
-  md5: 2aa2384cdd325356830840678adbefdc
-  depends:
-  - python >=3.10
-  - typing_extensions >=4.2.0
-  license: MIT
-  license_family: MIT
-  run_exports: {}
-  size: 137813
-  timestamp: 1756237920671
 - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.14.4-pyh5ded981_0.conda
   sha256: d010123c72bc95bd3e101b9f1a0ba345e82237f743fa8cb010931781867c4b44
   md5: 7d1c1c1a2f13cdd32eb4fafbef4d2ce7
