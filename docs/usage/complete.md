@@ -123,7 +123,7 @@ aviary complete --assembly sample1.fasta sample2.fasta \
 
 **`--long-read-assembler`** ASSEMBLER
 
-  Long-read assembler: `myloasm`, `flye` or `metamdbg` (`ont`, `ont_hq`, `hifi` and `ccs` reads only). [default: myloasm]
+  Long-read assembler: `myloasm`, `flye` or `metamdbg`. Like myloasm, metaMDBG (1.4+) assembles `hifi` and `ccs` reads in HiFi mode and every other `--longread-type` in ONT mode. [default: myloasm]
 
 **`--myloasm-kmc`**
 

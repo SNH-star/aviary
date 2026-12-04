@@ -178,7 +178,7 @@ aviary recover --assembly scaffolds.fasta -1 reads_1.fq.gz -2 reads_2.fq.gz --sk
 
 **`--long-read-assembler`** ASSEMBLER
 
-  Long-read assembler: `myloasm`, `flye` or `metamdbg` (`ont`, `ont_hq`, `hifi` and `ccs` reads only). [default: myloasm]
+  Long-read assembler: `myloasm`, `flye` or `metamdbg`. Like myloasm, metaMDBG (1.4+) assembles `hifi` and `ccs` reads in HiFi mode and every other `--longread-type` in ONT mode. [default: myloasm]
 
 **`--myloasm-kmc`**
 

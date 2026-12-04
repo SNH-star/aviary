@@ -28,7 +28,7 @@ the output of `recover`/`complete`, not raw MAGs from elsewhere). If you have lo
 
 ### Species- vs strain-level dereplication
 
-`--ani` sets the FastANI cutoff for the final clustering step. Lower it for broader,
+`--ani` sets the skani cutoff for the final clustering step. Lower it for broader,
 species-level groups; raise it to only merge near-identical strains:
 ```bash
 aviary cluster --input-runs run1/ run2/ run3/ --ani 95   # species-level
@@ -36,7 +36,7 @@ aviary cluster --input-runs run1/ run2/ run3/ --ani 99.5 # strain-level
 ```
 
 `--precluster-ani` is a separate, cheaper first pass (rough ANI via skani/finch sketching)
-that groups obviously-similar genomes before the expensive FastANI all-vs-all step — it should
+that groups obviously-similar genomes before the more expensive skani ANI comparison step — it should
 normally stay below `--ani`, not be tuned to the same value:
 ```bash
 aviary cluster --input-runs run1/ run2/ run3/ --ani 97 --precluster-ani 90
@@ -79,7 +79,7 @@ aviary cluster --input-runs run1/ run2/ run3/ --pggb-params "-k 47 -G 4057,4229"
 
 **`--ani`** FLOAT
 
-  Overall ANI level to dereplicate at with FastANI. [default: 97]
+  Overall ANI level to dereplicate at with skani. [default: 97]
 
 **`--precluster-ani`** FLOAT
 
