@@ -4,27 +4,9 @@ title: Benchmarking binning tools
 
 # Benchmarking: binning tools
 
-## Why this was tested
-
-A binner groups contigs into bins that stand for individual genomes. Different
-binners use different signals (sequence composition, coverage, marker genes,
-neural networks), so they find partly different genomes. They also differ
-enormously in cost: from one minute to about six hours on the same assembly.
-
-Aviary runs several binners and lets a [refiner](refiners.md) merge their
-output. That only pays off if each binner adds something the others do not. So
-every binner Aviary can run on CPU was run on the same assembly and compared on
-three things:
-
-1. what it costs (time, CPU hours, peak memory),
-2. how many good genomes it finds, and
-3. how many of those **no other binner finds**.
-
-The answers were used to choose the binners in each [method](methods.md).
-
-**Binners tested:** the default binners (four MetaBAT variants, MetaBAT2,
-Rosella, SemiBin2, VAMB, MetaCAT) and the opt-in binners that run on CPU
-(QuickBin, MaxBin2, CONCOCT, TaxVAMB, SCGBinner).
+Time, memory and genomes found for every binner Aviary can run on CPU. Add
+binners with `--extra-binners`, remove them with `--skip-binners`, or pick a
+preset with [`--method`](methods.md).
 
 ## In brief
 
@@ -44,19 +26,6 @@ Rosella, SemiBin2, VAMB, MetaCAT) and the opt-in binners that run on CPU
 - **Rosella finds few HQ genomes (4) but 25 medium-quality ones found by no
   other binner.** Its output is large (almost 3,000 bins), which matters for
   the refiner.
-
-## Method
-
-All binners ran on one `aale` assembly of about 1.9 Gbp, with coverage from the
-long reads, 16 threads and a 150 GB memory request, in a single Aviary run.
-Their bins were scored with CheckM2. Every binner's bins were matched to the
-others' by the contigs they contain, and each genome was counted once.
-
-Time and memory are for the binner's own rule, plus the steps that belong to it:
-MetaBAT2 includes its refinement, SemiBin2 and Rosella include their refinement,
-and TaxVAMB includes Metabuli. Shared preparation (mapping reads and computing
-coverage, about 17 minutes) is not charged to any binner. MetaCAT's cost and
-bins come from a second run on the same input, scored separately with CheckM2.
 
 ## Results
 
@@ -116,19 +85,13 @@ Of the HQ genomes each binner finds, the share that SCGBinner also finds is 86%
 to 100% for every other binner, and MetaCAT finds 80% to 96% of what the
 MetaBAT variants and SemiBin2 find.
 
-## Reading the results
+## How this was measured
 
-- **A binner worth running is one that finds genomes others miss, not one that
-  finds many.** MetaBAT1 `sens` finds 25 HQ genomes, but all of them are found
-  by others.
-- **Time does not predict value.** MetaCAT (10 minutes) finds as many HQ
-  genomes as SemiBin2 (126 minutes). The three slowest binners (SCGBinner,
-  CONCOCT and Rosella) take about 14 hours between them, and only SCGBinner
-  adds many HQ genomes.
-- **Output size matters later.** The refiner has to consider every bin from
-  every binner. Rosella's 2,992 bins are three times QuickBin's, and
-  [Binette](refiners.md) slows down sharply as the number of overlapping bins
-  grows.
+One `aale` assembly of about 1.9 Gbp, long-read coverage, 16 threads and a
+150 GB memory request. Bins were scored with CheckM2, matched between binners
+by shared contigs, and each genome counted once. A binner's time includes its
+own refinement (MetaBAT2, SemiBin2, Rosella) and Metabuli for TaxVAMB, but not
+the shared mapping and coverage step (about 17 minutes).
 
 ## Limits
 

@@ -4,14 +4,7 @@ title: Benchmarking
 
 # Benchmarking
 
-Aviary gives you a choice at several points in a run: which assembler settings
-to use, which binners to run, which refiner merges their bins, and how much
-effort to spend on all of it. This section keeps the measurements behind those
-choices in one place, so you can pick by what matters to you: **speed, results,
-or resource use**.
-
-Each page says what was tested, why those tools or settings were chosen, what
-was measured, and what came out of it.
+Measured speed, results and resource use to help you choose Aviary's options.
 
 | Page | Question it answers |
 | --- | --- |
@@ -28,8 +21,8 @@ was measured, and what came out of it.
   expensive binner (SCGBinner, about 6 hours) finds the most of those.
 - **Binette gave more good bins than DAS Tool, and finished sooner, but its
   peak memory is higher (about 30 GB).** This held for the small and the medium
-  binner set on the sample tested. Binette did not finish on the largest set
-  with the version tested.
+  binner set on the sample tested. Binette 1.3.0 did not finish on the large
+  set; newer versions are untested at that size.
 - **The three methods are three points on one curve.** On the sample tested,
   `quick` recovered about three quarters of the high-quality genomes that
   `exhaustive` did in about 3% of the binner time. `normal` recovered about

@@ -4,17 +4,8 @@ title: Benchmarking myloasm k-mer counting
 
 # Benchmarking: myloasm k-mer counting
 
-## Why this was tested
-
-By default myloasm counts k-mers in memory, which is the most memory-hungry
-early stage of a large long-read assembly. [`--myloasm-kmc`](../usage/myloasm-kmc.md)
-counts them on disk with `myloasm-kmc` first and hands the result to myloasm.
-It promises less memory and a faster counting stage, with identical results, so
-three things needed checking on real data:
-
-1. Is assembly faster?
-2. Does the **peak** memory of the whole job fall, or only the counting stage?
-3. Is the assembly the same?
+[`--myloasm-kmc`](../usage/myloasm-kmc.md) counts myloasm's k-mers on disk with
+`myloasm-kmc` instead of in memory.
 
 ## In brief
 
@@ -44,10 +35,7 @@ not measured.
 | Whole assembly | 7086 s | 4669 s | 4585 s | 3859 s |
 | Saved | | 34% | | 16% |
 
-The counting stage is where KMC reliably wins: about 790 s on aale and 510 s on
-damh once the separate KMC step is paid for. The rest of aale's saving came from
-stages KMC does not touch (contained-read removal, overlaps), so it is probably
-run-to-run or node variation. Treat the damh figure as the conservative one.
+Treat the damh saving as the conservative figure.
 
 ### Memory
 
@@ -61,11 +49,8 @@ Peak memory in GB, as logged by myloasm at each stage:
 | Progressive coverage filtering | 40.3 | 43.4 | 36.5 | 36.5 |
 | **Overall peak** | **78.2** | **78.2** | **79.2** | **79.3** |
 
-KMC cuts the counting stage by 36-54 GB (the counting itself runs in the
-separate KMC step, capped by `--myloasm-kmc-ram`). The overall peak is set later,
-when reads are mapped to the outer reads, and KMC does not change that stage. So
-the whole-process peak was the same in both modes (84-86 GB measured with GNU
-`time`).
+KMC lowers counting memory (capped by `--myloasm-kmc-ram`) but not the overall
+peak, which was 84-86 GB in both modes (GNU `time`).
 
 ### Assembly quality
 
@@ -78,9 +63,7 @@ the whole-process peak was the same in both modes (84-86 GB measured with GNU
 | Contigs ≥100 kb | 299 | 299 | 475 | 475 |
 | Contigs ≥1 Mb | 2 | 2 | 3 | 3 |
 
-The two assemblies are not byte-identical. No second normal run was made, so
-how much of the difference is KMC and how much is ordinary run-to-run variation
-is not known. Comparing normal against KMC:
+The assemblies are not byte-identical. Normal against KMC:
 
 | | aale | damh |
 | --- | ---: | ---: |
@@ -88,11 +71,6 @@ is not known. Comparing normal against KMC:
 | 60 bp lines absent from the other assembly | 15.11% | 13.57% |
 | Bases aligned at ≥99.9% identity | 99.52% | 99.69% |
 | Mean identity of aligned bases | 99.9937% | 99.9952% |
-
-The 60 bp line figure is a strict upper bound: one insertion or deletion shifts
-the line frame, so every later line on that contig counts as different. The
-base identity is the better measure of how different the sequences really are
-(about 0.006% of bases).
 
 ## Limits
 

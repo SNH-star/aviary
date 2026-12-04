@@ -4,25 +4,11 @@ title: Benchmarking methods
 
 # Benchmarking: methods
 
-## Why this was tested
+`--method` chooses which binners run. Each method contains the one before.
 
-`--method` chooses which binners run: `quick`, `normal` or `exhaustive`. Running
-every binner is slow, and most of them find genomes the others also find (see
-[Binning tools](binning_tools.md)). A method is meant to be a good answer to
-"how much effort do I want to spend?", so each one had to be justified by
-what it recovers for what it costs.
-
-The binners in each method were chosen from the per-binner results, with three
-aims:
-
-- **`quick`:** the cheapest binners that between them find most of the good
-  genomes. Drop a binner when another finds the same genomes faster.
-- **`normal`:** add the binners that find genomes `quick` misses at a moderate
-  cost.
-- **`exhaustive`:** add the slow binners that find the remaining genomes, even
-  at a high cost.
-
-The methods are nested: each contains the one before.
+```bash
+aviary recover --method quick|normal|exhaustive ...
+```
 
 | Method | Binners |
 | --- | --- |
@@ -30,12 +16,11 @@ The methods are nested: each contains the one before.
 | `normal` | `quick` plus MaxBin2 and SemiBin2 |
 | `exhaustive` | `normal` plus Rosella and SCGBinner |
 
-Without `--method`, Aviary runs its default binners (MetaBAT1 and MetaBAT2,
-Rosella, SemiBin2, VAMB and MetaCAT), as before. With `--request-gpu` the same
-binners run, and those with a GPU version use it.
-
-The methods were measured on raw binner output, before any
-[refiner](refiners.md) runs.
+Without `--method`, the default binners run (MetaBAT1 and MetaBAT2, Rosella,
+SemiBin2, VAMB and MetaCAT). `--request-gpu` runs the same binners, using GPU
+versions where they exist. Adjust a preset with `--extra-binners` and
+`--skip-binners`. The refiner is chosen separately with
+[`--refiner`](refiners.md).
 
 ## In brief
 
@@ -56,14 +41,6 @@ On the sample tested (`aale`), with `exhaustive` as 100%:
 - **The default binners** found 64 HQ and 285 MQ+ genomes in about 5 hours:
   more HQ genomes than `quick` and slightly fewer than `normal`, and slower than
   both.
-
-## Method
-
-The results are the per-binner results from [Binning tools](binning_tools.md),
-added up for each method: one `aale` assembly of about 1.9 Gbp, raw bins scored
-with CheckM2, genomes counted once however many binners found them. Time is the
-sum of the binners' own times, and peak memory is the largest single binner.
-MetaCAT's numbers come from a second run on the same input.
 
 ## Results
 
@@ -132,10 +109,9 @@ Of the 79 genomes `exhaustive` recovers at 90% or better, `normal` finds 78
 (65 at 90% or better and 13 less complete) and `quick` finds 78 (59 at 90% or
 better and 19 less complete). Each misses 1.
 
-## Why these methods
+## Other combinations
 
-Several alternatives were tried for the middle tier by adding every possible
-combination of the remaining binners to `quick`:
+Binners added to `quick`:
 
 | Added to `quick` | Minutes | HQ | MQ+ |
 | --- | ---: | ---: | ---: |
@@ -147,23 +123,16 @@ combination of the remaining binners to `quick`:
 | SCGBinner | 394 | 77 | 297 |
 | MaxBin2, SemiBin2, Rosella and SCGBinner (this is `exhaustive`) | 707 | 79 | 340 |
 
-- **The jump in HQ genomes is SCGBinner.** On its own it takes `quick` from 59
-  to 77 HQ genomes. Without it, even all the other binners together find only
-  69, and no combination of them costing under 300 minutes gets above 67.
-- **`normal` is a modest step.** Over `quick` it adds 6 HQ and 22 MQ+ genomes for
-  about eight times the time (189 against 24 minutes). Cheaper alternatives
-  exist: MaxBin2 and a MetaBAT1 variant reach 60 HQ and 288 MQ+ genomes in about
-  a third of the time, though they add only one HQ genome to `quick`.
-- **`exhaustive` adds Rosella for medium-quality genomes, not HQ.** Rosella adds
-  25 MQ+ genomes found by no other binner, but no HQ genomes.
-- **Binners left out:** CONCOCT (317 minutes for 21 HQ genomes, one of them
-  unique), TaxVAMB (88 minutes, 98 GB for 28 HQ genomes, none unique), and three
-  of the four MetaBAT1 variants, which find exactly the same genomes as another
-  variant. Dropping the redundant MetaBAT variants also helps
-  [Binette](refiners.md), which slows down as the number of overlapping bins
-  grows.
-- **Comparison with the default binners:** replacing them by `quick` loses 5 HQ
-  genomes and 14 MQ+ genomes and saves about 4.5 hours.
+CONCOCT, TaxVAMB and three of the four MetaBAT1 variants are in no method: they
+add little for their cost. Add them with `--extra-binners` if wanted.
+
+## How this was measured
+
+The per-binner results from [Binning tools](binning_tools.md), added up for each
+method: one `aale` assembly of about 1.9 Gbp, raw bins scored with CheckM2,
+genomes counted once. Time is the sum of the binners' own times, and peak memory
+is the largest single binner. MetaCAT's numbers come from a second run on the
+same input.
 
 ## Limits
 
