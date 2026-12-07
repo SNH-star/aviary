@@ -4,8 +4,9 @@ channels = ["conda-forge", "bioconda"]
 name = "aviary"
 platforms = [
   "linux-64",
-  { name = "linux-64-cuda121", platform = "linux-64", cuda = "12.1" },
-  { name = "linux-64-cuda118", platform = "linux-64", cuda = "11.8" },
+  { name = "linux-64-cuda121", subdir = "linux-64", cuda = "12.1" },
+  { name = "linux-64-cuda118", subdir = "linux-64", cuda = "11.8" },
+  { name = "linux-64-cuda117", subdir = "linux-64", cuda = "11.7" },
 ]
 
 [feature.cpu]
@@ -24,7 +25,7 @@ pigz = ">=2.6"
 parallel = "*"
 extern = "*"
 pyopenssl = ">22.1.0"
-pixi = ">=0.71" # Must understand rich platforms (cuda on platforms entries)
+pixi = ">=0.85" # Must understand `subdir` on rich platform entries
 pip = "*"
 setuptools = "*"
 bird_tool_utils_python = "*"
@@ -44,7 +45,7 @@ update_deps = { cmd = "python ../admin/build_dep_defs_from_pixi.py", depends-on 
 [tasks.postinstall]
 # install into both standard and dev envs
 depends-on = [
-    { task = "postinstall-base", environment = "main" },
+    { task = "postinstall-base", environment = "default" },
     { task = "postinstall-base", environment = "dev" }
 ]
 
@@ -117,6 +118,11 @@ ipython = "*"
 toml = "*"
 bird_tool_utils_python = "*"
 snakemake-executor-plugin-cluster-generic = "*" # for run-tests-at-cmr
+# Required by `bird-release-python`, which runs
+# `python -m setuptools_scm --force-write-version-files` inside this env to
+# generate aviary/version.py at release time. Also what supplies the package
+# version at build time (see [tool.setuptools_scm] in pyproject.toml).
+setuptools_scm = "*"
 
 [feature.dev.activation]
 # Sets metapackage environment variables, which are assumed to be in the db/ of
@@ -141,6 +147,7 @@ bbmap = ["bbmap", "cpu"]
 # Assembly
 flye = ["flye", "cpu"]
 myloasm = ["myloasm", "cpu"]
+metamdbg = ["metamdbg", "cpu"]
 polishing = ["polishing", "cpu"]
 pilon = ["pilon", "cpu"]
 dnaapler = ["dnaapler", "cpu"]
@@ -155,6 +162,7 @@ metabat2 = ["metabat2", "cpu"]
 checkm2 = ["checkm2", "cpu"]
 coverm = ["coverm", "cpu"]
 das-tool = ["das-tool", "cpu"]
+binette = ["binette", "cpu"]
 rosella = ["rosella", "cpu"]
 maxbin2 = ["maxbin2", "cpu"]
 concoct = ["concoct", "cpu"]
@@ -165,6 +173,10 @@ semibin = ["semibin", "cpu"]
 semibin-gpu = ["semibin","semibin-gpu"]
 comebin = ["comebin", "cpu"]
 comebin-gpu = ["comebin", "comebin-gpu"]
+metacat = ["metacat", "cpu"]
+metacat-gpu = ["metacat", "metacat-gpu"]
+scgbinner = ["scgbinner", "cpu"]
+scgbinner-gpu = ["scgbinner", "scgbinner-gpu"]
 # Annotation
 eggnog = ["eggnog", "cpu"]
 gtdbtk = ["gtdbtk", "cpu"]
@@ -212,8 +224,13 @@ flye = ">=2.9"
 biopython = "*"
 
 [feature.myloasm.dependencies]
-myloasm = "*"
+myloasm = ">=0.7.1"  # --kmc needs 0.7
+myloasm-kmc = "*"  # myloasm-kmc-v1, used only with --myloasm-kmc (GPL-3, so a separate package)
 biopython = "*"
+
+[feature.metamdbg.dependencies]
+metamdbg = ">=1.4"
+python = ">=3.9"  # run_metamdbg.py is stdlib-only but still needs an interpreter in this env
 
 [feature.polishing.dependencies]
 flye = ">=2.9"
@@ -222,6 +239,18 @@ setuptools = "*"
 racon = ">=1.4.3"
 samtools = ">=1.16"
 minimap2 = ">=2.15"
+# Selected by --long-read-mapper / --short-read-mapper; polish.py generates
+# racon's PAF with whichever aligner the user chose.
+rammap = ">=1.1"
+strobealign = ">=0.17"
+minibwa = ">=0.6"
+# bwa/bwa-mem2 are pulled transitively into the coverm env by the coverm conda
+# package's own runtime deps, but this env has no dependency on coverm at all
+# -- without these explicit entries, --short-read-mapper bwa-mem/bwa-mem2
+# fails racon polishing with "FileNotFoundError: bwa" even though the same
+# mapper choice works fine for coverage/abundance (which does run via coverm).
+bwa = ">=0.7"
+bwa-mem2 = ">=2.2"
 seqkit = ">=2.1"
 pigz = "*"
 
@@ -278,8 +307,18 @@ checkm2 = ">=1.1.0"
 env = { PYTHONNOUSERSITE = "1" }
 
 [feature.coverm.dependencies]
-coverm = ">=0.6"
-galah = ">=0.3"
+coverm = ">=0.8"
+# Alternative mappers selectable with --short-read-mapper / --long-read-mapper.
+# CoverM names these presets but does not pull the binaries in itself, except
+# for bwa/minimap2/strobealign, which come along transitively as the coverm
+# conda package's own runtime deps. bwa-mem2 is not one of those transitive
+# deps (verified: `pixi list -e coverm` has no bwa-mem2 entry even though
+# --short-read-mapper bwa-mem2 is a documented, supported value) and needs an
+# explicit entry here or it silently fails with "FileNotFoundError: bwa-mem2".
+rammap = ">=1.1"
+minibwa = ">=0.6"
+bwa-mem2 = ">=2.2"
+galah = ">=0.8"
 chopper = ">=0.6"
 pigz = "*"
 parallel = "*"
@@ -291,6 +330,12 @@ das_tool = ">=1.1.2"
 extern = ">=0.4.1"
 diamond = ">=2.1.21"
 
+
+[feature.binette.dependencies]
+binette = ">=1.4.1"
+
+[feature.binette.activation]
+env = { PYTHONNOUSERSITE = "1" }
 
 [feature.rosella.dependencies]
 rosella = ">=0.5.5"
@@ -305,6 +350,15 @@ perl-lwp-simple = "*"
 [feature.concoct.dependencies]
 scikit-learn = ">=1.1.0"
 concoct = ">=1.1.0"
+# concoct 1.1.0 caps numpy<2. scipy >=1.14 self-declares numpy>=2.0.0 in its
+# dist-info, which is what concoct's pkg_resources check reads -- so scipy must
+# be pinned too, or that check fails at runtime rather than at solve time.
+numpy = "<2"
+scipy = "<1.14"
+
+[feature.concoct.activation]
+# Stops a user-site scipy (~/.local) shadowing the pinned one on sys.path.
+env = { PYTHONNOUSERSITE = "1" }
 
 [feature.vamb.dependencies]
 samtools = "*"
@@ -329,20 +383,62 @@ platforms = ["linux-64-cuda121"]
 pytorch-gpu = "*"
 
 [feature.comebin.dependencies]
-comebin = ">=1.0.0"
+comebin = ">=1.1.0"  # the comebin rule passes -d (device), added in 1.1
 
 [feature.comebin-gpu]
-platforms = ["linux-64-cuda118"]
-channels = ["nvidia", "pytorch"]
-channel-priority = "disabled"
+platforms = ["linux-64-cuda121"]
 
 
 [feature.comebin-gpu.dependencies]
-# Pin mkl to <2024.1 to fix iJIT_NotifyEvent symbol error
-# pytorch 1.10.2 is incompatible with mkl >= 2024.1
-pytorch = { version = "==1.10.2", channel = "pytorch" }
-pytorch-cuda = { version = "==11.8", channel = "pytorch" }
+# COMEBin >= 1.1 imports torch.amp.GradScaler (PyTorch >= 2.3), so this can no
+# longer be pinned to the old pytorch 1.10.2 / cuda 11.8 stack; same recipe as
+# semibin-gpu and vamb-gpu above.
+pytorch-gpu = "*"
+
+[feature.metacat.dependencies]
+# bioconda's metacat 1.0.6 build only targets Python 3.14 (linux-64 /
+# osx-arm64) -- pin to match, since the earlier GitHub-wheel workaround's
+# 3.10 pin no longer resolves against the conda package.
+python = "3.14.*"
+samtools = ">=1.16"
+metacat = ">=1.0.6"
+
+# --- Opt-in binners (--extra-binners) ---
+
+# SCGBinner comes from bioconda. Its package pins numpy 1.19 and pandas 1.4 and brings scikit-learn, scipy,
+# biopython, joblib, hnswlib, leidenalg, tqdm, pyyaml, atomicwrites, bedtools, hmmer and fraggenescan.
+# What it imports without declaring: PyTorch, the igraph Python module (the package only depends on the
+# C library) and ruamel.yaml. PyTorch 2.0.0 is the version it was benchmarked with; conda-forge's build
+# needs numpy >= 1.22 and cannot coexist with the package's numpy pin, so it comes from the pytorch channel.
+# mkl is pinned because later versions break PyTorch 2.0.0 imports.
+[feature.scgbinner]
+channels = ["pytorch"]
+channel-priority = "disabled"
+
+[feature.scgbinner.dependencies]
+python = "3.9.*"
+scgbinner = ">=1.0.5"
+pytorch = { version = "==2.0.0", channel = "pytorch" }
 mkl = "==2024.0.0"
+python-igraph = "*"
+"ruamel.yaml" = "*"
+
+[feature.scgbinner-gpu]
+platforms = ["linux-64-cuda118"]
+channels = ["pytorch", "nvidia"]
+channel-priority = "disabled"
+
+[feature.scgbinner-gpu.dependencies]
+pytorch-cuda = { version = "11.8.*", channel = "pytorch" }
+
+[feature.metacat-gpu]
+platforms = ["linux-64-cuda121"]
+
+[feature.metacat-gpu.dependencies]
+# conda's cupy, NOT `pip install cupy-cudaXXx` -- conda-forge bundles the
+# matching CUDA math libraries (cuBLAS etc.) as real deps; the pip-wheel
+# route needs several extra nvidia-*-cu12 wheels installed by hand to work.
+cupy = "*"
 
 [feature.eggnog.dependencies]
 eggnog-mapper =  ">=2.1.8"
@@ -351,7 +447,7 @@ parallel = "*"
 [feature.gtdbtk.dependencies]
 # When updating GTDB-Tk, please also update admin/set_env_vars.sh accordingly.
 # and configure?
-gtdbtk = ">=2.7.2" # Required given R232 data is used, and
+gtdbtk = ">=2.9.0" # Aviary passes --gplace_max_memory, new in 2.9.0
 # numpy = "==2.2.6" # Required because of https://github.com/Ecogenomics/GTDBTk/issues/641
 fastani = "*"
 

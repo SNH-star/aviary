@@ -23,6 +23,7 @@
 
 import pytest
 import os
+import tempfile
 import os.path
 import subprocess
 import shutil
@@ -86,6 +87,44 @@ def test_gtdbtk_rule_clears_existing_output_folder():
     assert rm_index != -1
     assert classify_index != -1
     assert rm_index < classify_index
+
+def _gtdbtk_dryrun(extra_args: str) -> str:
+    """Return the printed GTDB-Tk command of a dry-run `aviary annotate`."""
+    bins = os.path.join(os.path.dirname(__file__), "data", "bins1")
+    with tempfile.TemporaryDirectory() as tmpdir:
+        cmd = (
+            "GTDBTK_DATA_PATH=. CHECKM2DB=. EGGNOG_DATA_DIR=. METABULI_DB_PATH=. "
+            "SINGLEM_METAPACKAGE_PATH=. "
+            f"aviary annotate --genome-fasta-directory {bins} "
+            f"--output {tmpdir}/test --tmpdir {tmpdir} {extra_args} "
+            '--dryrun --snakemake-cmds " -p" 2>&1'
+        )
+        output = subprocess.run(cmd, shell=True, check=True, capture_output=True, text=True).stdout
+    commands = [line for line in output.splitlines() if "gtdbtk classify_wf" in line]
+    assert commands, output
+    return commands[0]
+
+
+def test_gtdbtk_gplace_memory_defaults_to_64g():
+    command = _gtdbtk_dryrun("")
+    assert "--gplace_max_memory 64G" in command
+
+
+def test_gtdbtk_gplace_memory_follows_max_memory():
+    assert "--gplace_max_memory 128G" in _gtdbtk_dryrun("--max-memory 128")
+
+
+def test_gtdbtk_gplace_memory_never_exceeds_the_job_request():
+    # The first attempt requests at most 256 GB.
+    assert "--gplace_max_memory 256G" in _gtdbtk_dryrun("--max-memory 500")
+
+
+def test_gtdbtk_command_uses_gplace_options():
+    command = _gtdbtk_dryrun("--max-threads 24")
+    assert "--gplace_cpus 24" in command
+    assert "--pplacer_cpus" not in command
+    assert "--scratch_dir" not in command
+
 
 if __name__ == "__main__":
     unittest.main()
