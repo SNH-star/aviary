@@ -18,7 +18,8 @@ aviary recover --method quick|normal|exhaustive ...
 
 Without `--method`, the default binners run (MetaBAT1 and MetaBAT2, Rosella,
 SemiBin2, VAMB and MetaCAT). `--request-gpu` runs the same binners, using GPU
-versions where they exist. Adjust a preset with `--extra-binners` and
+versions where they exist. Adjust a preset with `--extra-binners` (which also accepts the default
+binners, such as `--method quick --extra-binners semibin scgbinner`) and
 `--skip-binners`. The refiner is chosen separately with
 [`--refiner`](refiners.md).
 

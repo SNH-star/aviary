@@ -57,7 +57,7 @@ prints the current configuration to the log and exits before a workflow runs.
 
 **`-p`**, **`--pplacer-threads`** INT
 
-  Threads given to pplacer. Values above `--max-threads` are scaled down to equal it. [default: 8]
+  No longer used: GTDB-Tk 2.9.0 and later places genomes with all of the job's threads. Values above `--max-threads` are scaled down to equal it. [default: 8]
 
 **`-n`**, **`--n-cores`** INT
 

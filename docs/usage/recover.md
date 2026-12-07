@@ -106,7 +106,7 @@ aviary recover --assembly scaffolds.fasta -1 reads_1.fq.gz -2 reads_2.fq.gz \
 
 MetaCAT runs by default; opt out with `--skip-binners metacat`. Aviary runs its `coverage`, `seed` and `cluster` stages in turn, then renames the cluster FASTA files to `.fna` for DAS Tool. Each stage's option string is passed to MetaCAT as given, so a typo is reported by MetaCAT itself (see `MetaCAT <stage> --help` for all options).
 
-Aviary supplies the input and output paths, thread counts, `--temp` and `--swdpgmm-engine` (`cpu`, or `gpu` with `--request-gpu`), so don't set those yourself. Like the other binners, MetaCAT is held to `--min-contig-size` (as `--min-sequence-length` for `coverage` and `cluster`) and `--min-bin-size` (as `--min-cluster`); options you give are placed after these, so they take precedence. Completeness and contamination filtering is applied after DAS Tool to all binners alike. `--long` is added to `coverage` for long-read-only runs unless you pass `--long`/`-l` yourself; a mixed short and long BAM collection uses one coverage mode for all BAMs, so run the technologies separately if they need different modes.
+Aviary supplies the input and output paths, thread counts, `--temp` and `--swdpgmm-engine` (`cpu`, or `gpu` with `--request-gpu`), so don't set those yourself. Like the other binners, MetaCAT is held to `--min-contig-size` (as `--min-sequence-length` for `coverage` and `cluster`) and `--min-bin-size` (as `--min-cluster`); options you give are placed after these, so they take precedence. Completeness and contamination filtering is applied after the refiner (DAS Tool or Binette) to all binners alike. `--long` is added to `coverage` for long-read-only runs unless you pass `--long`/`-l` yourself; a mixed short and long BAM collection uses one coverage mode for all BAMs, so run the technologies separately if they need different modes.
 
 ```bash
 aviary recover --assembly assembly.fasta -1 R1.fq.gz -2 R2.fq.gz \
@@ -178,7 +178,7 @@ aviary recover --assembly scaffolds.fasta -1 reads_1.fq.gz -2 reads_2.fq.gz --sk
 
 **`--long-read-assembler`** ASSEMBLER
 
-  Long-read assembler: `myloasm`, `flye` or `metamdbg`. Like myloasm, metaMDBG (1.4+) assembles `hifi` and `ccs` reads in HiFi mode and every other `--longread-type` in ONT mode. [default: myloasm]
+  Long-read assembler: `myloasm`, `flye` or `metamdbg`. Like myloasm, [metaMDBG](https://github.com/GaetanBenoitDev/metaMDBG) (1.4+) assembles `hifi` and `ccs` reads in HiFi mode and every other `--longread-type` in ONT mode. [default: myloasm]
 
 **`--myloasm-kmc`**
 
@@ -310,7 +310,7 @@ These five flags all decide which Flye contigs make it into the assembly before 
 
 **`--method`** {quick,normal,exhaustive}
 
-  Choose the binners by how much effort to spend; the refiner is chosen separately with `--refiner`. `quick` runs quickbin, metabat2, metabat_sspec, vamb and metacat; `normal` adds maxbin2 and semibin; `exhaustive` adds rosella and scgbinner. With `--request-gpu` the same binners run: those with a GPU version (`semibin`, `metacat`, `scgbinner`) use it and the rest stay on CPU, so results may differ slightly but the method is the same. `quick` has no binner with a GPU version, so `--request-gpu` changes nothing there. `--extra-binners` and `--skip-binners` adjust the preset (skipping wins if a binner is in both). Without `--method` the default binners run as before. What each method recovers, and at what cost, is in [Benchmarking: methods](../benchmarking/methods.md).
+  Choose the binners by how much effort to spend; the refiner is chosen separately with `--refiner`. `quick` runs quickbin, metabat2, metabat_sspec, vamb and metacat; `normal` adds maxbin2 and semibin; `exhaustive` adds rosella and scgbinner. With `--request-gpu` the same binners run: those with a GPU version (`semibin`, `metacat`, `scgbinner`) use it and the rest stay on CPU, so results may differ slightly but the method is the same. In `quick` only `metacat` has a GPU version. `--extra-binners` and `--skip-binners` adjust the preset (skipping wins if a binner is in both). `--extra-binners` adds binners to a preset, including the default ones (`rosella`, `semibin`, `metabat`, `metabat1`, `metabat2`, `vamb`, `metacat`) if the preset leaves them out, for example `--method quick --extra-binners semibin scgbinner`. Without `--method` the default binners run as before. What each method recovers, and at what cost, is in [Benchmarking: methods](../benchmarking/methods.md).
 
 **`--extra-binners`** BINNER [BINNER ...]
 
@@ -448,7 +448,7 @@ These five flags all decide which Flye contigs make it into the assembly before 
 
     **`-p`**, **`--pplacer-threads`** INT
 
-      Threads for pplacer. [default: 8]
+      No longer used: GTDB-Tk 2.9.0 and later places genomes with all of the job's threads. [default: 8]
 
     **`--local-cores`** INT
 

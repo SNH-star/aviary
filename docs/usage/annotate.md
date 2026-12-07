@@ -108,7 +108,7 @@ aviary annotate --genome-fasta-directory input_bins/ --fasta-extension fa
 
 **`-p`**, **`--pplacer-threads`** INT
 
-  Threads for pplacer during GTDB-tk classification. Values above
+  No longer used: GTDB-Tk 2.9.0 and later places genomes with all of the job's threads. Values above
   `--max-threads` are capped to that limit. [default: 8]
 
 ## Output options

@@ -4,7 +4,8 @@ title: Benchmarking binning tools
 
 # Benchmarking: binning tools
 
-Time, memory and genomes found for every binner Aviary can run on CPU. Add
+Time, memory and genomes found for the default binners and the opt-in binners
+QuickBin, MaxBin2, CONCOCT, TaxVAMB and SCGBinner. COMEBin was not tested. Add
 binners with `--extra-binners`, remove them with `--skip-binners`, or pick a
 preset with [`--method`](methods.md).
 

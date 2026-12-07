@@ -123,7 +123,7 @@ aviary complete --assembly sample1.fasta sample2.fasta \
 
 **`--long-read-assembler`** ASSEMBLER
 
-  Long-read assembler: `myloasm`, `flye` or `metamdbg`. Like myloasm, metaMDBG (1.4+) assembles `hifi` and `ccs` reads in HiFi mode and every other `--longread-type` in ONT mode. [default: myloasm]
+  Long-read assembler: `myloasm`, `flye` or `metamdbg`. Like myloasm, [metaMDBG](https://github.com/GaetanBenoitDev/metaMDBG) (1.4+) assembles `hifi` and `ccs` reads in HiFi mode and every other `--longread-type` in ONT mode. [default: myloasm]
 
 **`--myloasm-kmc`**
 
@@ -242,7 +242,7 @@ aviary complete --assembly sample1.fasta sample2.fasta \
 
 **`--method`** {quick,normal,exhaustive}
 
-  Choose the binners by how much effort to spend; the refiner is chosen separately with `--refiner`. `quick` runs quickbin, metabat2, metabat_sspec, vamb and metacat; `normal` adds maxbin2 and semibin; `exhaustive` adds rosella and scgbinner. With `--request-gpu` the same binners run: those with a GPU version (`semibin`, `metacat`, `scgbinner`) use it and the rest stay on CPU, so results may differ slightly but the method is the same. `quick` has no binner with a GPU version, so `--request-gpu` changes nothing there. `--extra-binners` and `--skip-binners` adjust the preset (skipping wins if a binner is in both). Without `--method` the default binners run as before. What each method recovers, and at what cost, is in [Benchmarking: methods](../benchmarking/methods.md).
+  Choose the binners by how much effort to spend; the refiner is chosen separately with `--refiner`. `quick` runs quickbin, metabat2, metabat_sspec, vamb and metacat; `normal` adds maxbin2 and semibin; `exhaustive` adds rosella and scgbinner. With `--request-gpu` the same binners run: those with a GPU version (`semibin`, `metacat`, `scgbinner`) use it and the rest stay on CPU, so results may differ slightly but the method is the same. In `quick` only `metacat` has a GPU version. `--extra-binners` and `--skip-binners` adjust the preset (skipping wins if a binner is in both). `--extra-binners` adds binners to a preset, including the default ones (`rosella`, `semibin`, `metabat`, `metabat1`, `metabat2`, `vamb`, `metacat`) if the preset leaves them out, for example `--method quick --extra-binners semibin scgbinner`. Without `--method` the default binners run as before. What each method recovers, and at what cost, is in [Benchmarking: methods](../benchmarking/methods.md).
 
 **`--extra-binners`** BINNER [BINNER ...]
 
@@ -380,7 +380,7 @@ aviary complete --assembly sample1.fasta sample2.fasta \
 
     **`-p`**, **`--pplacer-threads`** INT
 
-      Threads for pplacer. [default: 8]
+      No longer used: GTDB-Tk 2.9.0 and later places genomes with all of the job's threads. [default: 8]
 
     **`--local-cores`** INT
 

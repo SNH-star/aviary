@@ -116,7 +116,7 @@ aviary assemble -1 s1_1.fq.gz s2_1.fq.gz -2 s1_2.fq.gz s2_2.fq.gz --coassemble n
 
 **`--long-read-assembler`** ASSEMBLER
 
-  Long-read assembler to use. `myloasm` (default), `flye` or `metamdbg`. Like myloasm, metaMDBG (1.4+) assembles `hifi` and `ccs` reads in HiFi mode and every other `--longread-type` in ONT mode. Its scratch data (`data/metamdbg/tmp`) is deleted after a successful run. [default: myloasm]
+  Long-read assembler to use. `myloasm` (default), `flye` or `metamdbg`. Like myloasm, [metaMDBG](https://github.com/GaetanBenoitDev/metaMDBG) (1.4+) assembles `hifi` and `ccs` reads in HiFi mode and every other `--longread-type` in ONT mode. Its scratch data (`data/metamdbg/tmp`) is deleted after a successful run. [default: myloasm]
 
 **`--myloasm-kmc`**
 
@@ -269,7 +269,7 @@ aviary assemble -1 s1_1.fq.gz s2_1.fq.gz -2 s1_2.fq.gz s2_2.fq.gz --coassemble n
 
     **`-p`**, **`--pplacer-threads`** INT
 
-      Threads given to pplacer. [default: 8]
+      No longer used: GTDB-Tk 2.9.0 and later places genomes with all of the job's threads. [default: 8]
 
     **`--local-cores`** INT
 

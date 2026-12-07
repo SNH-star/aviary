@@ -37,7 +37,7 @@ Controls total cores given to Snakemake. Setting this higher than `--max-threads
 
 **`-p`**, **`--pplacer-threads`**
 
-Pplacer gets its own parameter because it can deadlock with too many threads and is memory-intensive at high thread counts.
+No longer used: GTDB-Tk 2.9.0 and later places genomes with all of the job's threads.
 
 Example — run up to 4 rules in parallel:
 ```bash
